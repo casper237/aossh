@@ -1208,11 +1208,14 @@ function initTerminal(tab) {
   }
   const conn = connections.find(c => c.id === tab.connId);
   const termTheme = { background:'#0d1117', foreground:'#c9d1d9', cursor:'#58a6ff', selectionBackground:'rgba(88,166,255,0.3)' };
-  const term = new Terminal({ cursorBlink:true, fontSize:13, fontFamily:"'Cascadia Code','JetBrains Mono','Fira Code','Consolas',monospace", theme:termTheme, scrollback:5000, scrollOnUserInput:true });
+  // allowProposedApi is required for the Unicode11 addon (term.unicode is a
+  // "proposed" API) — without it the addon throws and text falls back to
+  // Unicode 6 widths, garbling emoji/box-drawing TUIs.
+  const term = new Terminal({ allowProposedApi:true, cursorBlink:true, fontSize:13, fontFamily:"'Cascadia Code','JetBrains Mono','Fira Code','Consolas',monospace", theme:termTheme, scrollback:5000, scrollOnUserInput:true });
   // Correct character widths (emoji, box-drawing, CJK, braille spinners) so the
   // monospace grid stays aligned in rich TUIs. Without this xterm uses old
   // Unicode 6 width tables and text drifts / words merge.
-  try { term.loadAddon(new Unicode11Addon.Unicode11Addon()); term.unicode.activeVersion = '11'; } catch (e) {}
+  try { term.loadAddon(new Unicode11Addon.Unicode11Addon()); term.unicode.activeVersion = '11'; } catch (e) { console.warn('Unicode11 addon failed to load:', e); }
   const fitAddon = new FitAddon.FitAddon();
   term.loadAddon(fitAddon);
   const container = document.getElementById('terminal-container');
