@@ -6,7 +6,7 @@ contextBridge.exposeInMainWorld('api', {
   resize:     o => ipcRenderer.invoke('ssh:resize', o),
   disconnect: o => ipcRenderer.invoke('ssh:disconnect', o),
   onData:          (id, cb) => ipcRenderer.on(`ssh:data:${id}`, (_, d) => cb(d)),
-  onClosed:        (id, cb) => ipcRenderer.on(`ssh:closed:${id}`, cb),
+  onClosed:        (id, cb) => ipcRenderer.on(`ssh:closed:${id}`, (_, info) => cb(info || {})),
   removeListeners: id => {
     ipcRenderer.removeAllListeners(`ssh:data:${id}`);
     ipcRenderer.removeAllListeners(`ssh:closed:${id}`);
@@ -15,7 +15,8 @@ contextBridge.exposeInMainWorld('api', {
 
   sftpList:        o => ipcRenderer.invoke('sftp:list', o),
   sftpGet:         o => ipcRenderer.invoke('sftp:download', o),
-  sftpPut:         o => ipcRenderer.invoke('sftp:upload', o),
+  sftpGetSudo:     o => ipcRenderer.invoke('sftp:downloadSudo', o),
+  sftpPickFiles:   () => ipcRenderer.invoke('sftp:pickFiles'),
   sftpCancelUpload: o => ipcRenderer.invoke('sftp:cancelUpload', o),
   sftpDelete:      o => ipcRenderer.invoke('sftp:delete', o),
   sftpDeleteDir:   o => ipcRenderer.invoke('sftp:deleteDir', o),
@@ -25,6 +26,9 @@ contextBridge.exposeInMainWorld('api', {
   sftpReadFile:    o => ipcRenderer.invoke('sftp:readFile', o),
   sftpWriteFile:   o => ipcRenderer.invoke('sftp:writeFile', o),
   sftpUploadFiles: o => ipcRenderer.invoke('sftp:uploadFiles', o),
+  sftpSudoUploadFiles: o => ipcRenderer.invoke('sftp:sudoUploadFiles', o),
+  sftpSudoReadFile:    o => ipcRenderer.invoke('sftp:sudoReadFile', o),
+  sftpSudoWriteFile:   o => ipcRenderer.invoke('sftp:sudoWriteFile', o),
 
   clipboardRead:  () => ipcRenderer.invoke('clipboard:read'),
   clipboardWrite: t  => ipcRenderer.invoke('clipboard:write', t),
@@ -51,6 +55,19 @@ contextBridge.exposeInMainWorld('api', {
   checkUpdate:  ()    => ipcRenderer.invoke('app:checkUpdate'),
   openExternal: url   => ipcRenderer.invoke('app:openExternal', url),
   getVersion:   ()    => ipcRenderer.invoke('app:getVersion'),
+  relaunch:     ()    => ipcRenderer.invoke('app:relaunch'),
+
+  getSettings:  ()    => ipcRenderer.invoke('settings:get'),
+  setSettings:  patch => ipcRenderer.invoke('settings:set', patch),
+  onGpuCrashed: cb    => ipcRenderer.on('app:gpuCrashed', () => cb()),
+
+  agentStatus:       ()  => ipcRenderer.invoke('agent:status'),
+  agentSetEnabled:   on  => ipcRenderer.invoke('agent:setEnabled', on),
+  agentNewToken:     ()  => ipcRenderer.invoke('agent:newToken'),
+  agentConfirmReply: o   => ipcRenderer.invoke('agent:confirmReply', o),
+  onAgentConfirm:     cb => ipcRenderer.on('agent:confirm', (_, d) => cb(d)),
+  onAgentConfirmDone: cb => ipcRenderer.on('agent:confirmDone', (_, d) => cb(d)),
+  onAgentActivity:    cb => ipcRenderer.on('agent:activity', (_, d) => cb(d)),
 
   vaultStatus:  () => ipcRenderer.invoke('vault:status'),
   vaultUnlock:  pw => ipcRenderer.invoke('vault:unlock', pw),

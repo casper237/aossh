@@ -5,7 +5,7 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; child-src 'self' blob:;">
   <title>AOSSH</title>
-  <link rel="stylesheet" href="../node_modules/xterm/css/xterm.css">
+  <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,19 +13,15 @@
     <div id="titlebar-host"></div>
     <div id="layout-row">
       <div id="root"></div>
-      <div id="ai-resize-handle"></div>
-      <div id="ai-panel">
-        <div id="ai-panel-header"></div>
-        <div id="ai-webviews"></div>
-      </div>
     </div>
   </div>
   <div id="modal-container"></div>
+  <div id="agent-confirm-container"></div>
   <div id="ctx-menu" class="ctx-menu" style="display:none"></div>
-  <script src="../node_modules/xterm/lib/xterm.js"></script>
-  <script src="../node_modules/xterm-addon-fit/lib/xterm-addon-fit.js"></script>
-  <script src="../node_modules/xterm-addon-unicode11/lib/xterm-addon-unicode11.js"></script>
-  <script src="../node_modules/xterm-addon-canvas/lib/xterm-addon-canvas.js"></script>
+  <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
+  <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="../node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js"></script>
+  <script src="../node_modules/@xterm/addon-webgl/lib/addon-webgl.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

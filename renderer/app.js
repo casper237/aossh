@@ -7,22 +7,9 @@ let terminalPasteHandlersRegistered = false;
 let selectedConnId = null;
 const sftpProgressListeners = new Set();
 let collapsedGroups = JSON.parse(localStorage.getItem('collapsedGroups') || '{}');
-let aiPanelOpen = false;
-let aiPanelWidth = 420;
-let aiTabs = [];
-let activeAiTabId = null;
-let nextAiTabId = 1;
-
-const AI_PRESETS = [
-  { name: 'Claude',      url: 'https://claude.ai' },
-  { name: 'ChatGPT',     url: 'https://chatgpt.com' },
-  { name: 'Gemini',      url: 'https://gemini.google.com' },
-  { name: 'Grok',        url: 'https://grok.com' },
-  { name: 'Perplexity',  url: 'https://perplexity.ai' },
-];
-
 window.addEventListener('DOMContentLoaded', async () => {
   initDelegation();
+  initAgent();
   const st = await window.api.vaultStatus().catch(() => null);
   if (st?.enabled && !st.unlocked) { renderLockTitlebar(); showUnlockModal(); return; }  // lock screen first
   await startApp();
@@ -33,6 +20,7 @@ async function startApp() {
   // Reset all statuses to offline on startup
   connections = connections.map(c => ({ ...c, status: 'offline' }));
   render();
+  notifyGpuFallback();
   setTimeout(() => {
     window.api.checkUpdate().then(r => {
       if (r?.hasUpdate) showUpdateModal(r.currentVersion, r.latestVersion, r.url);
@@ -115,8 +103,8 @@ function initDelegation() {
     const t = e.target;
     if (!t || !t.dataset) return;
     switch (t.dataset.keydown) {
-      case 'ai-url':       navigateAi(t.value); t.blur(); break;
       case 'input-modal':  confirmInputModal(); break;
+      case 'sudo-password': confirmSudo(); break;
       case 'sftp-path':    navigateSftp(t.value); break;
       case 'vault-unlock': doVaultUnlock(); break;
       case 'vault-reset-confirm': doVaultReset(); break;
@@ -136,6 +124,7 @@ function initDelegation() {
       case 'auth':  toggleAuth(t.value); break;
       case 'group': onGroupChange(t.value); break;
       case 'sub':   onSubChange(t.value); break;
+      case 'agent-kind': localStorage.setItem('agentKind', t.value); renderAgentSettings(); break;
     }
   });
 
@@ -164,7 +153,7 @@ function initDelegation() {
 function handleClickAction(action, el, e) {
   switch (action) {
     // Titlebar / tools
-    case 'toggle-ai-panel':    toggleAiPanel(); break;
+    case 'open-agent-settings': openAgentSettings(); break;
     case 'toggle-tools-menu':  toggleToolsMenu(e); break;
     case 'export-connections': showExportModal(); break;
     case 'export-encrypted':   doExportEncrypted(); break;
@@ -179,11 +168,6 @@ function handleClickAction(action, el, e) {
     case 'open-modal-new':     openModal(); break;
     case 'toggle-group':       toggleGroup(el.getAttribute('data-group-key')); break;
     case 'highlight-conn':     highlightConn(Number(el.dataset.connId)); break;
-    // AI panel
-    case 'switch-ai-tab':      switchAiTab(Number(el.dataset.aiTabId)); break;
-    case 'close-ai-tab':       closeAiTab(Number(el.dataset.aiTabId)); break;
-    case 'add-ai-tab':         addAiTab('https://www.google.com'); break;
-    case 'navigate-ai-preset': navigateAi(el.getAttribute('data-url')); break;
     // Modals
     case 'close-modal':        closeModal(); break;
     case 'open-update-page':   openUpdatePage(); break;
@@ -200,6 +184,8 @@ function handleClickAction(action, el, e) {
     // Toolbar
     case 'switch-tab-type':    switchTabType(el.getAttribute('data-tab-type')); break;
     case 'sftp-upload':        sftpUpload(); break;
+    case 'upload-overwrite':   resolveUploadConflict('overwrite'); break;
+    case 'upload-skip':        resolveUploadConflict('skip'); break;
     case 'sftp-mkdir':         sftpMkdir(); break;
     case 'sftp-refresh':       sftpRefresh(); break;
     case 'disconnect-tab':     disconnectTab(); break;
@@ -208,6 +194,7 @@ function handleClickAction(action, el, e) {
     case 'close-tab':          closeTab(e, Number(el.dataset.tabId)); break;
     // SFTP file list / status
     case 'cancel-upload':      cancelUpload(); break;
+    case 'sudo-download':      doSudoDownload(); break;
     case 'download-file':      { const row = el.closest('.file-row'); if (row) downloadFile(row.dataset.path); break; }
     case 'delete-file':        { const row = el.closest('.file-row'); if (row) deleteFile(row.dataset.path, row.dataset.type); break; }
     // SFTP file context menu (params come from window._sftpCtxFile)
@@ -217,12 +204,24 @@ function handleClickAction(action, el, e) {
     case 'ctx-rename-file':    sftpRenameFile(window._sftpCtxFile.fp, window._sftpCtxFile.name); hideContextMenu(); break;
     case 'ctx-delete-file':    deleteFile(window._sftpCtxFile.fp, window._sftpCtxFile.type); hideContextMenu(); break;
     case 'save-edit':          sftpSaveEdit(); break;
+    case 'sudo-confirm':       confirmSudo(); break;
     // Connection modal
     case 'browse-key':         browseKeyFile(); break;
     case 'delete-conn':        deleteConn(Number(el.dataset.connId)); break;
     case 'save-conn':          { const raw = el.dataset.editId; saveConn(raw ? Number(raw) : null); break; }
     // Master-password vault
     case 'open-vault-settings':openVaultSettings(); break;
+    // Agent access (MCP)
+    case 'toggle-agent':        doToggleAgent(el); break;
+    case 'agent-copy-token':    copyAgentConfig('token'); break;
+    case 'agent-copy-config':   copyAgentConfig(agentKind()); break;
+    case 'agent-new-token':     doAgentNewToken(el); break;
+    case 'agent-allow':         answerAgent(true); break;
+    case 'agent-deny':          answerAgent(false); break;
+    // Display / rendering
+    case 'open-render-settings':openRenderSettings(); break;
+    case 'toggle-gpu':          doToggleGpu(el); break;
+    case 'relaunch-app':        doRelaunch(el); break;
     case 'vault-unlock':        doVaultUnlock(); break;
     case 'vault-reset':         showResetConfirm(); break;
     case 'vault-reset-cancel':  showUnlockModal(); break;
@@ -240,7 +239,7 @@ function render() {
       <div class="tabs" id="tabs-container"></div>
       <div class="drag-zone"></div>
       <div class="titlebar-tools">
-        <button class="tools-btn" id="ai-toggle-btn" data-action="toggle-ai-panel" title="AI Assistant">🤖</button>
+        <button class="tools-btn" id="agent-btn" data-action="open-agent-settings" title="Agent access (MCP)">🤖</button>
         <button class="tools-btn" id="tools-menu-btn" data-action="toggle-tools-menu" title="Tools">⚙️</button>
         <div class="tools-menu" id="tools-menu" style="display:none">
           <div class="ctx-section">Connections</div>
@@ -252,6 +251,10 @@ function render() {
           <div class="ctx-divider"></div>
           <div class="ctx-section">Security</div>
           <div class="ctx-item" data-action="open-vault-settings">🔑 Master password...</div>
+          <div class="ctx-item" data-action="open-agent-settings">🤖 Agent access (MCP)...</div>
+          <div class="ctx-divider"></div>
+          <div class="ctx-section">Display</div>
+          <div class="ctx-item" data-action="open-render-settings">🖥️ GPU acceleration...</div>
         </div>
       </div>
       <div class="win-controls">
@@ -278,149 +281,238 @@ function render() {
   renderSidebar('');
   renderTabs();
   renderPane();
-  syncAiPanelButton();
+  syncAgentButton();
 }
 
-// ── AI Panel ──────────────────────────────────────────────────────────────────
-function syncAiPanelButton() {
-  const btn = document.getElementById('ai-toggle-btn');
-  if (btn) btn.classList.toggle('active', aiPanelOpen);
+// ── Agent access (MCP) ──────────────────────────────────────────────────────────
+// The main process runs a local MCP server for AI agents (see main.js). Here: the
+// settings window, the per-connection access level and the approval pop-up.
+const AGENT_ACCESS_LABELS = {
+  off:      'Off — hidden from agents',
+  readonly: 'Read-only — list folders and read files',
+  ask:      'Ask me — commands and file writes need my approval',
+  full:     'Full — commands and file writes without asking',
+};
+const agentAccessOf = c => (c && AGENT_ACCESS_LABELS[c.agentAccess]) ? c.agentAccess : 'off';
+
+let agentState = null;           // last status reported by the main process
+const agentConfirmQueue = [];    // approval requests waiting for an answer
+
+function initAgent() {
+  window.api.onAgentConfirm(req => { agentConfirmQueue.push(req); renderAgentConfirm(); });
+  // The main process gave up on a request (timeout, agent access switched off).
+  window.api.onAgentConfirmDone(({ id }) => {
+    const i = agentConfirmQueue.findIndex(r => r.id === id);
+    if (i === -1) return;
+    agentConfirmQueue.splice(i, 1);
+    renderAgentConfirm();
+  });
+  window.api.onAgentActivity(entry => {
+    if (agentState) { agentState.log.push(entry); if (agentState.log.length > 50) agentState.log.shift(); }
+    const log = document.getElementById('agent-log');
+    if (log) log.innerHTML = agentLogHtml();
+    const btn = document.getElementById('agent-btn');
+    if (btn) { btn.classList.add('busy'); setTimeout(() => btn.classList.remove('busy'), 1200); }
+  });
+  refreshAgentState();
 }
 
-function toggleAiPanel() {
-  aiPanelOpen = !aiPanelOpen;
-  const panel  = document.getElementById('ai-panel');
-  const handle = document.getElementById('ai-resize-handle');
-  if (aiPanelOpen) {
-    panel.classList.add('visible');
-    panel.style.width = aiPanelWidth + 'px';
-    handle.classList.add('visible');
-    if (aiTabs.length === 0) addAiTab('https://claude.ai');
-    else renderAiHeader();
-    initAiPanelResize();
-  } else {
-    panel.classList.remove('visible');
-    handle.classList.remove('visible');
-  }
-  syncAiPanelButton();
+async function refreshAgentState() {
+  agentState = await window.api.agentStatus().catch(() => null);
+  syncAgentButton();
+  return agentState;
 }
 
-function renderAiHeader() {
-  const header = document.getElementById('ai-panel-header');
-  if (!header) return;
-  const active = aiTabs.find(t => t.id === activeAiTabId);
-  header.innerHTML = `
-    <div class="ai-tabs-bar">
-      ${aiTabs.map(t => `
-        <div class="ai-tab ${t.id === activeAiTabId ? 'active' : ''}" data-action="switch-ai-tab" data-ai-tab-id="${t.id}">
-          <span class="ai-tab-title">${escHtml(t.title || 'New Tab')}</span>
-          <span class="ai-tab-close" data-action="close-ai-tab" data-ai-tab-id="${t.id}">✕</span>
-        </div>`).join('')}
-      <button class="ai-new-tab-btn" data-action="add-ai-tab" title="New tab">＋</button>
-    </div>
-    <div class="ai-nav-bar">
-      ${AI_PRESETS.map(p => `<button class="ai-preset-btn" data-action="navigate-ai-preset" data-url="${escHtml(p.url)}">${escHtml(p.name)}</button>`).join('')}
-      <input id="ai-url-input" class="ai-url-input" type="text"
-        value="${escHtml(active?.url || '')}"
-        placeholder="https://www.google.com"
-        data-keydown="ai-url" />
+function syncAgentButton() {
+  const btn = document.getElementById('agent-btn');
+  if (!btn) return;
+  btn.classList.toggle('active', !!agentState?.running);
+  btn.title = agentState?.running ? 'Agent access (MCP) — on' : 'Agent access (MCP)';
+}
+
+function agentLogHtml() {
+  const log = agentState?.log || [];
+  if (!log.length) return '<div class="agent-log-empty">Nothing yet.</div>';
+  return log.slice(-30).reverse().map(e => {
+    const ok = e.result === 'ok';
+    return `<div class="agent-log-row ${ok ? '' : 'failed'}">
+      <span class="agent-log-time">${new Date(e.time).toLocaleTimeString()}</span>
+      <span class="agent-log-what"><b>${escHtml(e.connection)}</b> · ${escHtml(e.tool)}${e.detail ? ' · <code>' + escHtml(e.detail) + '</code>' : ''}${ok ? '' : '<br>✗ ' + escHtml(e.result)}</span>
+    </div>`;
+  }).join('');
+}
+
+async function openAgentSettings() {
+  const tm = document.getElementById('tools-menu'); if (tm) tm.style.display = 'none';
+  await refreshAgentState();
+  renderAgentSettings();
+}
+
+function renderAgentSettings() {
+  const st = agentState || { log: [] };
+  const open = connections.filter(c => agentAccessOf(c) !== 'off');
+  document.getElementById('modal-container').innerHTML = `
+    <div class="modal-overlay">
+      <div class="modal agent-modal">
+        <h2>Agent access (MCP) <span class="icon-btn modal-x" data-action="close-modal">✕</span></h2>
+        <p class="modal-note">
+          Lets an AI agent on this computer — Claude Code or any other MCP client — run commands and work
+          with files on your servers through AOSSH. The agent never sees passwords or keys and only reaches
+          the connections you open to it.
+        </p>
+        <label class="modal-check">
+          <input type="checkbox" id="agent-enabled" data-action="toggle-agent" ${st.enabled ? 'checked' : ''} />
+          Allow agents to connect
+        </label>
+        ${st.error ? `<div class="modal-warn">⚠️ ${escHtml(st.error)}</div>` : ''}
+        ${st.running ? `
+        <div class="agent-section">
+          <div class="form-group"><label>Server address</label><input id="agent-url" readonly value="${escHtml(st.url)}" /></div>
+          <div class="form-group">
+            <label>Access token</label>
+            <div class="key-input-row">
+              <input id="agent-token" type="password" readonly value="${escHtml(st.token)}" />
+              <button class="btn" type="button" data-action="agent-copy-token">Copy</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Connect an agent</label>
+            <select id="agent-kind" data-change="agent-kind">
+              ${Object.entries(AGENT_KINDS).map(([k, a]) => `<option value="${k}" ${k === agentKind() ? 'selected' : ''}>${escHtml(a.name)}</option>`).join('')}
+            </select>
+          </div>
+          <p class="modal-note agent-hint" id="agent-where">${escHtml(AGENT_KINDS[agentKind()].where)}</p>
+          <pre class="agent-detail agent-config" id="agent-config">${escHtml(agentConfigText(agentKind(), '••••••••'))}</pre>
+          <div class="modal-actions agent-buttons">
+            <button class="btn primary" data-action="agent-copy-config">Copy (with the token)</button>
+            <button class="btn" data-action="agent-new-token">Replace token</button>
+          </div>
+          <p class="modal-note agent-hint">
+            Agents can connect only while AOSSH is running — keep it open (and unlocked, if you use a master password).
+            Anyone who has the token can use the opened connections — replace it if it leaks.
+          </p>
+        </div>` : ''}
+        <p class="modal-note agent-section" id="agent-open-count">
+          <b>${open.length}</b> of ${connections.length} connections are open to agents${open.length ? ': ' + open.map(c => escHtml(c.name)).join(', ') : ''}.
+          Set it per connection: right-click → Edit → Agent access.
+        </p>
+        <div class="ctx-section agent-log-title">Recent agent activity</div>
+        <div class="agent-log" id="agent-log">${agentLogHtml()}</div>
+        <div class="modal-actions">
+          <button class="btn" data-action="close-modal">Close</button>
+        </div>
+      </div>
     </div>`;
 }
 
-function addAiTab(url) {
-  const id = nextAiTabId++;
-  aiTabs.push({ id, url, title: 'Loading...' });
-  activeAiTabId = id;
-
-  const wv = document.createElement('webview');
-  wv.id = `ai-wv-${id}`;
-  wv.src = url;
-  wv.setAttribute('partition', 'persist:ai');
-  wv.setAttribute('useragent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
-  wv.setAttribute('allowpopups', '');
-  wv.style.cssText = '';
-
-  document.querySelectorAll('#ai-webviews webview').forEach(w => w.classList.remove('active'));
-  document.getElementById('ai-webviews').appendChild(wv);
-  wv.classList.add('active');
-
-  wv.addEventListener('did-fail-load', e => {
-    if (e.errorCode === -3) return; // ERR_ABORTED = redirect, ignore
-  });
-  wv.addEventListener('page-title-updated', e => {
-    const tab = aiTabs.find(t => t.id === id);
-    if (tab) { tab.title = e.title; renderAiHeader(); }
-  });
-  wv.addEventListener('did-navigate', e => {
-    const tab = aiTabs.find(t => t.id === id);
-    if (tab) tab.url = e.url;
-    if (activeAiTabId === id) {
-      const inp = document.getElementById('ai-url-input');
-      if (inp) inp.value = e.url;
-    }
-  });
-  renderAiHeader();
-}
-
-function switchAiTab(id) {
-  activeAiTabId = id;
-  document.querySelectorAll('#ai-webviews webview').forEach(wv => {
-    wv.classList.toggle('active', wv.id === `ai-wv-${id}`);
-  });
-  renderAiHeader();
-}
-
-function closeAiTab(id) {
-  const idx = aiTabs.findIndex(t => t.id === id);
-  if (idx === -1) return;
-  aiTabs.splice(idx, 1);
-  document.getElementById(`ai-wv-${id}`)?.remove();
-  if (aiTabs.length === 0) { toggleAiPanel(); return; }
-  if (activeAiTabId === id) switchAiTab(aiTabs[Math.min(idx, aiTabs.length - 1)].id);
-  else renderAiHeader();
-}
-
-function navigateAi(url) {
-  if (!url.match(/^https?:\/\//)) url = 'https://' + url;
-  const wv = document.getElementById(`ai-wv-${activeAiTabId}`);
-  if (wv) wv.src = url;
-  const tab = aiTabs.find(t => t.id === activeAiTabId);
-  if (tab) tab.url = url;
-  const inp = document.getElementById('ai-url-input');
-  if (inp) inp.value = url;
-}
-
-function initAiPanelResize() {
-  const handle = document.getElementById('ai-resize-handle');
-  if (!handle || handle._init) return;
-  handle._init = true;
-  let startX, startWidth;
-  handle.addEventListener('mousedown', e => {
-    e.preventDefault();
-    startX = e.clientX;
-    startWidth = document.getElementById('ai-panel').offsetWidth;
-    document.body.style.userSelect = 'none';
-    document.body.style.cursor = 'col-resize';
-    // Cover webviews so they don't swallow mouse events during drag
-    const overlay = document.createElement('div');
-    overlay.id = 'drag-overlay';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;cursor:col-resize;';
-    document.body.appendChild(overlay);
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-  });
-  function onMove(e) {
-    const w = Math.max(280, Math.min(900, startWidth - (e.clientX - startX)));
-    aiPanelWidth = w;
-    document.getElementById('ai-panel').style.width = w + 'px';
+async function doToggleAgent(el) {
+  try {
+    agentState = await window.api.agentSetEnabled(el.checked);
+  } catch (e) {
+    el.checked = !el.checked;
+    showToast('❌ ' + ipcErrorText(e));
+    return;
   }
-  function onUp() {
-    document.body.style.userSelect = '';
-    document.body.style.cursor = '';
-    document.getElementById('drag-overlay')?.remove();
-    document.removeEventListener('mousemove', onMove);
-    document.removeEventListener('mouseup', onUp);
+  syncAgentButton();
+  renderAgentSettings();
+}
+
+// What each agent needs to reach the server: a ready command or the entry for its
+// configuration file. `where` tells the user what to do with the copied text.
+const agentJson = server => JSON.stringify({ mcpServers: { aossh: server } }, null, 2);
+const AGENT_KINDS = {
+  claude: {
+    name: 'Claude Code',
+    where: 'Run this command once in a terminal.',
+    text: (url, auth) => `claude mcp add --transport http --scope user aossh ${url} --header "Authorization: ${auth}"`,
+  },
+  cursor: {
+    name: 'Cursor',
+    where: 'Add this to ~/.cursor/mcp.json (merge "aossh" into "mcpServers" if the file already has some), then restart Cursor.',
+    text: (url, auth) => agentJson({ url, headers: { Authorization: auth } }),
+  },
+  codex: {
+    name: 'Codex (OpenAI)',
+    where: 'Add this to ~/.codex/config.toml.',
+    text: (url, auth) => `[mcp_servers.aossh]\nurl = "${url}"\nhttp_headers = { "Authorization" = "${auth}" }`,
+  },
+  gemini: {
+    name: 'Gemini CLI',
+    where: 'Add this to ~/.gemini/settings.json (merge "aossh" into "mcpServers" if the file already has some).',
+    text: (url, auth) => agentJson({ httpUrl: url, headers: { Authorization: auth } }),
+  },
+  other: {
+    name: 'Other MCP client',
+    where: 'Any client that supports MCP over HTTP: give it the address above and this header. Many accept this JSON as is.',
+    text: (url, auth) => agentJson({ type: 'http', url, headers: { Authorization: auth } }),
+  },
+};
+const agentKind = () => AGENT_KINDS[localStorage.getItem('agentKind')] ? localStorage.getItem('agentKind') : 'claude';
+
+// `shownToken` replaces the real token in the text drawn on screen.
+function agentConfigText(kind, shownToken) {
+  const { url, token } = agentState || {};
+  if (!url || !token) return '';
+  if (kind === 'token') return token;
+  return (AGENT_KINDS[kind] || AGENT_KINDS.other).text(url, `Bearer ${shownToken || token}`);
+}
+
+async function copyAgentConfig(kind) {
+  const text = agentConfigText(kind);
+  if (!text) return;
+  await window.api.clipboardWrite(text);
+  showToast('✅ Copied');
+}
+
+// A new token cuts off every agent set up with the old one, so the first click
+// only turns the button into an explicit confirmation.
+async function doAgentNewToken(el) {
+  if (el.dataset.confirmed !== '1') {
+    el.dataset.confirmed = '1';
+    el.textContent = 'Sure? Click again';
+    return;
   }
+  try { agentState = await window.api.agentNewToken(); }
+  catch (e) { showToast('❌ ' + ipcErrorText(e)); return; }
+  renderAgentSettings();
+  showToast('✅ Token replaced');
+}
+
+// Approval pop-up. It has its own layer above the ordinary modals, so a request
+// never replaces a window the user is working in (the file editor, for one).
+function renderAgentConfirm() {
+  const host = document.getElementById('agent-confirm-container');
+  const req = agentConfirmQueue[0];
+  if (!req) { host.innerHTML = ''; delete host.dataset.shown; return; }
+  if (host.dataset.shown === String(req.id)) {
+    const more = host.querySelector('.agent-more');
+    if (more) more.textContent = agentConfirmQueue.length > 1 ? `${agentConfirmQueue.length - 1} more request(s) waiting.` : '';
+    return;
+  }
+  host.dataset.shown = String(req.id);
+  host.innerHTML = `
+    <div class="agent-overlay">
+      <div class="modal agent-confirm">
+        <h2>🤖 Agent request: ${escHtml(req.title)}</h2>
+        <p class="modal-note">An AI agent asks to do this on <b>${escHtml(req.connection)}</b> (<code>${escHtml(req.target)}</code>).</p>
+        <pre class="agent-detail">${escHtml(req.detail)}</pre>
+        <p class="modal-note agent-more">${agentConfirmQueue.length > 1 ? `${agentConfirmQueue.length - 1} more request(s) waiting.` : ''}</p>
+        <div class="modal-actions">
+          <button class="btn" data-action="agent-deny">Deny</button>
+          <button class="btn primary" data-action="agent-allow" id="agent-allow-btn" disabled>Allow</button>
+        </div>
+      </div>
+    </div>`;
+  // Allow is armed after a moment, so a click already on its way to whatever was
+  // under the pop-up cannot approve a request the user has not read.
+  setTimeout(() => { const b = document.getElementById('agent-allow-btn'); if (b && host.dataset.shown === String(req.id)) b.disabled = false; }, 700);
+}
+
+function answerAgent(allow) {
+  const req = agentConfirmQueue.shift();
+  if (!req) return;
+  window.api.agentConfirmReply({ id: req.id, allow });
+  renderAgentConfirm();
 }
 
 // ── Update Modal ──────────────────────────────────────────────────────────────
@@ -583,6 +675,80 @@ async function doVaultDisable() {
   else showToast('❌ ' + (r?.error || 'Wrong password'));
 }
 
+// ── Display / rendering settings ────────────────────────────────────────────────
+const GPU_RESTART_MSG = '⚠️ A restart is required for this change to take effect.';
+const GPU_FALLBACK_MSG = '⚠️ GPU crashed — software rendering enabled (⚙️ → GPU acceleration)';
+
+// Tell the user when the main process switched to software rendering by itself
+// after a GPU crash (see child-process-gone in main.js).
+async function notifyGpuFallback() {
+  window.api.onGpuCrashed(() => showToast(GPU_FALLBACK_MSG + ' from the next start'));
+  const s = await window.api.getSettings().catch(() => null);
+  if (!s?.gpuAutoDisabled) return;
+  showToast(GPU_FALLBACK_MSG);
+  window.api.setSettings({ gpuAutoDisabled: false }).catch(() => {});
+}
+
+let gpuOffAtStart = false;   // value of the setting this process started with
+async function openRenderSettings() {
+  const tm = document.getElementById('tools-menu'); if (tm) tm.style.display = 'none';
+  const s = await window.api.getSettings().catch(() => ({}));
+  const disabled = !!s.disableGpu;
+  gpuOffAtStart = !!s.gpuOffAtStart;
+  const pending = disabled !== gpuOffAtStart;
+  const active = terminals[activeTabId];
+  const now = active ? (active.webgl ? 'WebGL (GPU)' : 'software (DOM)') : null;
+  document.getElementById('modal-container').innerHTML = `
+    <div class="modal-overlay">
+      <div class="modal modal-wide">
+        <h2>GPU acceleration <span class="icon-btn modal-x" data-action="close-modal">✕</span></h2>
+        <p class="modal-note">
+          With GPU acceleration on (recommended), the terminal uses the WebGL renderer for crisp,
+          artifact-free text — no overlapping or ghosting in rich TUIs. Turn it off only if AOSSH
+          shows a black screen on a virtual machine or Windows Server; the terminal then falls back
+          to software rendering. If the window is black, start AOSSH with <code>--disable-gpu</code>.
+        </p>
+        ${now ? `<p class="modal-note">Current terminal renderer: <b>${now}</b></p>` : ''}
+        ${s.gpuOffByFlag ? `<p class="modal-note">GPU is off for this run because of <code>--disable-gpu</code> / <code>AOSSH_DISABLE_GPU</code>.</p>` : ''}
+        <label class="modal-check">
+          <input type="checkbox" id="gpu-disabled" data-action="toggle-gpu" ${disabled ? 'checked' : ''} />
+          Disable GPU acceleration (for VMs / Windows Server)
+        </label>
+        <div id="gpu-restart" class="modal-warn" style="display:${pending ? 'block' : 'none'}">${GPU_RESTART_MSG}</div>
+        <div class="modal-actions">
+          <button class="btn" data-action="close-modal">Close</button>
+          <button class="btn primary" id="gpu-restart-btn" data-action="relaunch-app" style="display:${pending ? 'inline-flex' : 'none'}">Restart now</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function doToggleGpu(el) {
+  let saved = false;
+  try { saved = await window.api.setSettings({ disableGpu: el.checked, gpuAutoDisabled: false }); } catch (e) {}
+  if (!saved) { el.checked = !el.checked; showToast('❌ Could not save the setting'); return; }
+  // Only ask for a restart when the saved value differs from what is running now.
+  const pending = el.checked !== gpuOffAtStart;
+  const banner = document.getElementById('gpu-restart');
+  const btn = document.getElementById('gpu-restart-btn');
+  if (banner) { banner.textContent = GPU_RESTART_MSG; banner.style.display = pending ? 'block' : 'none'; }
+  if (btn) { btn.textContent = 'Restart now'; delete btn.dataset.confirmed; btn.style.display = pending ? 'inline-flex' : 'none'; }
+}
+
+// Restarting drops every SSH session and in-flight transfer, so with open tabs the
+// first click only turns the button into an explicit confirmation.
+function doRelaunch(el) {
+  const open = tabs.length;
+  if (open && el.dataset.confirmed !== '1') {
+    el.dataset.confirmed = '1';
+    el.textContent = 'Restart anyway';
+    const banner = document.getElementById('gpu-restart');
+    if (banner) banner.textContent = `⚠️ ${open} open session${open > 1 ? 's' : ''} will be closed and any running file transfer interrupted.`;
+    return;
+  }
+  window.api.relaunch();
+}
+
 // ── Tools Menu ────────────────────────────────────────────────────────────────
 function toggleToolsMenu(e) {
   e.stopPropagation();
@@ -638,13 +804,13 @@ async function importConnections(mode) {
 
 function applyImport(mode, data) {
   if (mode === 'replace') {
-    connections = data.map(c => ({ ...c, status: 'offline' }));
+    connections = data.map(c => ({ ...c, status: 'offline', agentAccess: 'off' }));
   } else {
     // merge — skip duplicates by id
     const existingIds = new Set(connections.map(c => c.id));
     const newConns = data
       .filter(c => !existingIds.has(c.id))
-      .map(c => ({ ...c, status: 'offline' }));
+      .map(c => ({ ...c, status: 'offline', agentAccess: 'off' }));
     connections = [...connections, ...newConns];
     showToast(`✅ Imported ${newConns.length} connection(s)`);
   }
@@ -763,6 +929,7 @@ function connItem(c, indented) {
     <div class="conn-name">
       <div class="status-dot ${c.status||'offline'}"></div>
       <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(c.name)}</span>
+      ${agentAccessOf(c) !== 'off' ? `<span class="conn-agent" title="Open to AI agents: ${escHtml(AGENT_ACCESS_LABELS[agentAccessOf(c)])}">🤖</span>` : ''}
     </div>
     <div class="conn-host${indented?' indented':''}">${escHtml(c.username)}@${escHtml(c.host)}:${c.port||22}</div>
   </div>`;
@@ -1041,6 +1208,7 @@ function renderPane() {
   const pane = document.getElementById('pane');
   if (!pane) return;
   const tab = tabs.find(t => t.id === activeTabId);
+  detachTerminals(tab && tab.type === 'terminal' ? tab.id : null);
   if (!tab) {
     pane.innerHTML = `
       <div class="welcome">
@@ -1075,10 +1243,10 @@ function renderPane() {
             <div class="manual-item"><span class="manual-key">✕ in status bar</span> — cancel active upload</div>
           </div>
           <div class="manual-section">
-            <div class="manual-title">🤖 AI Panel</div>
-            <div class="manual-item"><span class="manual-key">🤖 button</span> — open / close AI browser panel</div>
-            <div class="manual-item"><span class="manual-key">Tabs</span> — ChatGPT, Claude, Gemini, Grok, Perplexity</div>
-            <div class="manual-item"><span class="manual-key">Sessions saved</span> — stay logged in between restarts</div>
+            <div class="manual-title">🤖 AI agents</div>
+            <div class="manual-item"><span class="manual-key">🤖 button</span> — let Claude Code and other MCP agents use your servers</div>
+            <div class="manual-item"><span class="manual-key">Edit → Agent access</span> — off, read-only, ask or full, per connection</div>
+            <div class="manual-item"><span class="manual-key">Passwords</span> — never shown to the agent</div>
           </div>
           <div class="manual-section">
             <div class="manual-title">🔐 Security</div>
@@ -1096,8 +1264,11 @@ function renderPane() {
     return;
   }
   if (tab.type === 'terminal') {
+    const entry = terminals[tab.id];
+    if (entry && pane.contains(entry.host)) return;   // already on screen — nothing to rebuild
     pane.innerHTML = `<div id="terminal-container"></div><div class="terminal-footer"></div>`;
-    initTerminal(tab);
+    if (!entry) initTerminal(tab);
+    showTerminal(tab);
   } else {
     pane.innerHTML = `
       <div class="sftp-path">
@@ -1129,17 +1300,44 @@ function doSshConnect(tab, term, conn) {
   return window.api.connect({ id, host:conn.host, port:conn.port||22, username:conn.username, password:conn.password, privateKey:conn.privateKey||null })
     .then(() => {
       conn.status = 'online'; renderSidebar('');
-      if (terminals[tab.id]) terminals[tab.id].reconnectCancel = null;
+      const entry = terminals[tab.id];
+      if (entry) { entry.reconnectCancel = null; entry.manualReconnect = null; }
+      // A new shell starts at the default PTY size; give it the real one.
+      window.api.resize({ id, cols: term.cols, rows: term.rows });
       window.api.onData(id, d => term.write(d));
-      window.api.onClosed(id, () => {
-        term.writeln('\x1b[1;31m\r\nConnection closed.\x1b[0m');
+      window.api.onClosed(id, info => {
         conn.status = 'offline'; renderSidebar('');
+        if (info.clean) {
+          // The remote shell ended by itself (exit / logout / Ctrl+D): not a drop.
+          term.writeln('\x1b[33m\r\nSession ended.\x1b[0m');
+          offerManualReconnect(tab, term, conn);
+          return;
+        }
+        term.writeln('\x1b[1;31m\r\nConnection closed.\x1b[0m');
         startReconnect(tab, term, conn);
       });
     });
 }
 
-// Auto-reconnect loop with countdown. Runs until connected or cancelled by Ctrl+C.
+// Leave the tab idle but let Enter start a fresh connection.
+function offerManualReconnect(tab, term, conn) {
+  const entry = terminals[tab.id];
+  if (!entry) return;
+  term.writeln('\x1b[90mPress Enter to reconnect.\x1b[0m');
+  entry.manualReconnect = () => {
+    term.writeln(`\x1b[1;34mConnecting to ${conn.host}:${conn.port||22}...\x1b[0m`);
+    doSshConnect(tab, term, conn).catch(err => {
+      term.writeln(`\x1b[1;31mConnection failed: ${err}\x1b[0m`);
+      conn.status = 'offline'; renderSidebar('');
+      offerManualReconnect(tab, term, conn);
+    });
+  };
+}
+
+// Auto-reconnect after a dropped connection: one attempt after each of these
+// delays, then give up (endless retries with a stale password get an IP banned).
+const RECONNECT_DELAYS = [10, 30, 60];
+
 async function startReconnect(tab, term, conn) {
   const entry = terminals[tab.id];
   if (!entry) return;
@@ -1149,69 +1347,125 @@ async function startReconnect(tab, term, conn) {
     cancelled = true;
     entry.reconnectCancel = null;
     term.writeln('\x1b[33m\r\nReconnect cancelled.\x1b[0m');
+    offerManualReconnect(tab, term, conn);
   };
+  // Stop on Ctrl+C or when the tab has been closed meanwhile.
+  const stopped = () => cancelled || terminals[tab.id] !== entry;
 
-  let attempt = 0;
-  const delay = 10;
-
-  while (!cancelled) {
-    attempt++;
-    // Countdown
-    for (let i = delay; i > 0; i--) {
-      if (cancelled) return;
-      term.write(`\r\x1b[33mReconnecting in ${i}s... [Ctrl+C to cancel]\x1b[0m`);
+  for (let attempt = 1; attempt <= RECONNECT_DELAYS.length; attempt++) {
+    for (let i = RECONNECT_DELAYS[attempt - 1]; i > 0; i--) {
+      if (stopped()) return;
+      term.write(`\r\x1b[2K\x1b[33mReconnecting in ${i}s... [Ctrl+C to cancel]\x1b[0m`);
       await sleep(1000);
     }
-    if (cancelled) return;
+    if (stopped()) return;
 
-    term.writeln(`\r\x1b[1;34mAttempt ${attempt}...\x1b[0m`);
+    term.writeln(`\r\x1b[2K\x1b[1;34mAttempt ${attempt} of ${RECONNECT_DELAYS.length}...\x1b[0m`);
     try {
       await doSshConnect(tab, term, conn);
       term.writeln('\x1b[1;32mReconnected!\x1b[0m');
       return;
     } catch (_) {
       conn.status = 'offline'; renderSidebar('');
-      // loop continues → next countdown
     }
+  }
+  if (stopped()) return;
+  entry.reconnectCancel = null;
+  term.writeln(`\x1b[1;31mCould not reconnect after ${RECONNECT_DELAYS.length} attempts.\x1b[0m`);
+  offerManualReconnect(tab, term, conn);
+}
+
+// Each terminal lives in its own persistent host element (`entry.host`) that is
+// created once and moved in and out of #terminal-container as tabs change. xterm
+// must not be open()ed twice — in xterm 6 a second open() is a no-op — so the pane
+// re-attaches the host instead of re-opening the terminal.
+
+// Fit the terminal to its host and push the size to the remote PTY.
+function fitTerm(tab, entry) {
+  // A detached host has no size; fitting it would shrink the PTY to nothing.
+  if (!entry.host.isConnected) return;
+  const d = entry.fitAddon.proposeDimensions();
+  if (!d || !Number.isFinite(d.cols) || !Number.isFinite(d.rows)) return;
+  const rows = Math.max(1, d.rows - 1);
+  if (entry.term.cols !== d.cols || entry.term.rows !== rows) entry.term.resize(d.cols, rows);
+  window.api.resize({ id: String(tab.id), cols: entry.term.cols, rows: entry.term.rows });
+}
+
+// Renderer: WebGL (GPU-accelerated glyph atlas) — the same crisp, artifact-free
+// renderer VS Code/Termius use. It handles fractional display scaling correctly,
+// so text never smears or overlaps in fast-redrawing TUIs (Claude Code, htop…).
+// We deliberately do NOT use the Canvas addon: on Windows at 125%/150% scaling
+// its atlas leaves ghost glyphs and overlapping text. If WebGL is unavailable
+// (GPU acceleration disabled for a VM, or context loss), xterm uses its built-in
+// DOM renderer, which is slower on huge dumps but always renders cleanly.
+//
+// Only the visible terminal holds a WebGL context: Chromium caps live contexts
+// per page (~16) and force-loses the oldest, so one context per open tab would
+// silently degrade old tabs. Attaching on show also retries after a context loss.
+function attachWebgl(tab, entry) {
+  if (entry.webgl) return;
+  try {
+    const webgl = new WebglAddon.WebglAddon();
+    // The browser can drop the context (OOM, GPU reset, suspend). Dispose the addon
+    // on loss so xterm reverts to the DOM renderer instead of freezing.
+    webgl.onContextLoss(() => { releaseWebgl(entry); updateTerminalFooter(tab.id); });
+    entry.term.loadAddon(webgl);
+    entry.webgl = webgl;
+  } catch (e) {
+    entry.webgl = null;
+    console.warn('WebGL renderer unavailable, using DOM renderer:', e);
+  }
+}
+function releaseWebgl(entry) {
+  const webgl = entry.webgl;
+  entry.webgl = null;
+  if (webgl) { try { webgl.dispose(); } catch (e) {} }
+}
+
+// The footer stays empty in the normal (WebGL) case and only speaks up on fallback.
+function updateTerminalFooter(tabId) {
+  if (activeTabId !== tabId) return;
+  const entry = terminals[tabId];
+  const f = document.querySelector('.terminal-footer');
+  if (!entry || !f) return;
+  f.dataset.renderer = entry.webgl ? 'webgl' : 'dom';
+  f.textContent = entry.webgl ? '' : 'software rendering (WebGL unavailable)';
+}
+
+// Take every terminal except `exceptTabId` off screen and free its WebGL context.
+function detachTerminals(exceptTabId) {
+  for (const [id, entry] of Object.entries(terminals)) {
+    if (String(exceptTabId) === id) continue;
+    releaseWebgl(entry);
+    entry.host.remove();
   }
 }
 
-function fitTerm(term, fitAddon) {
-  fitAddon.fit();
-  term.resize(term.cols, Math.max(1, term.rows - 1));
+// Put an existing terminal into the freshly rendered #terminal-container.
+function showTerminal(tab) {
+  const entry = terminals[tab.id];
+  const container = document.getElementById('terminal-container');
+  if (!entry || !container) return;
+  container.appendChild(entry.host);
+  attachWebgl(tab, entry);
+  updateTerminalFooter(tab.id);
+  fitTerm(tab, entry);
+  entry.term.refresh(0, entry.term.rows - 1);
+  // Cell metrics may not be measured yet right after (re)attaching; fit again.
+  setTimeout(() => { if (terminals[tab.id] === entry) fitTerm(tab, entry); }, 50);
 }
 
-function makeResizeObserver(tab, term, fitAddon) {
-  const id = String(tab.id);
-  const ro = new ResizeObserver(() => {
-    fitTerm(term, fitAddon);
-    window.api.resize({ id, cols: term.cols, rows: term.rows });
-  });
-  return ro;
-}
-
+// Create the terminal for a tab and start its SSH connection. Called once per tab.
 function initTerminal(tab) {
-  if (terminals[tab.id]) {
-    const c = document.getElementById('terminal-container');
-    if (c) {
-      const entry = terminals[tab.id];
-      if (entry.resizeObserver) entry.resizeObserver.disconnect();
-      entry.term.open(c);
-      setTimeout(() => {
-        fitTerm(entry.term, entry.fitAddon);
-        window.api.resize({ id: String(tab.id), cols: entry.term.cols, rows: entry.term.rows });
-        entry.resizeObserver = makeResizeObserver(tab, entry.term, entry.fitAddon);
-        entry.resizeObserver.observe(c);
-      }, 50);
-    }
-    return;
-  }
   const conn = connections.find(c => c.id === tab.connId);
-  const termTheme = { background:'#0d1117', foreground:'#c9d1d9', cursor:'#58a6ff', selectionBackground:'rgba(88,166,255,0.3)' };
+  const termTheme = { background:'#0d1117', foreground:'#c9d1d9', cursor:'#58a6ff', selectionBackground:'rgba(88,166,255,0.3)',
+    scrollbarSliderBackground:'#30363d', scrollbarSliderHoverBackground:'#484f58', scrollbarSliderActiveBackground:'#484f58' };
   // allowProposedApi is required for the Unicode11 addon (term.unicode is a
   // "proposed" API) — without it the addon throws and text falls back to
   // Unicode 6 widths, garbling emoji/box-drawing TUIs.
-  const term = new Terminal({ allowProposedApi:true, cursorBlink:true, fontSize:13, fontFamily:"'Cascadia Code','JetBrains Mono','Fira Code','Consolas',monospace", theme:termTheme, scrollback:5000, scrollOnUserInput:true });
+  const term = new Terminal({ allowProposedApi:true, cursorBlink:true, fontSize:13, fontFamily:"'Cascadia Code','JetBrains Mono','Fira Code','Consolas',monospace", theme:termTheme, scrollback:5000, scrollOnUserInput:true,
+    // xterm 6 draws its own scrollbar; this width is also what the fit addon reserves.
+    overviewRuler:{ width:6 } });
   // Correct character widths (emoji, box-drawing, CJK, braille spinners) so the
   // monospace grid stays aligned in rich TUIs. Without this xterm uses old
   // Unicode 6 width tables and text drifts / words merge.
@@ -1220,20 +1474,26 @@ function initTerminal(tab) {
   term.loadAddon(fitAddon);
   const container = document.getElementById('terminal-container');
   if (!container) return;
-  term.open(container);
-  // Canvas renderer: far more accurate than the default DOM renderer for
-  // fast-redrawing TUIs, and works without a GPU (WebGL is unavailable here
-  // because hardware acceleration is disabled). Falls back to DOM if it fails.
-  try { term.loadAddon(new CanvasAddon.CanvasAddon()); } catch (e) {}
-  setTimeout(() => {
-    fitTerm(term, fitAddon);
-    window.api.resize({ id: String(tab.id), cols: term.cols, rows: term.rows });
-  }, 50);
-  terminals[tab.id] = { term, fitAddon, reconnectCancel: null, resizeObserver: null };
+  const host = document.createElement('div');
+  host.className = 'term-host';
+  container.appendChild(host);   // attach before open() so xterm can measure cells
+  term.open(host);
+  const entry = { term, fitAddon, host, webgl: null, reconnectCancel: null, manualReconnect: null, resizeObserver: null };
+  terminals[tab.id] = entry;
+  // One observer for the terminal's whole life: the host element never changes.
+  entry.resizeObserver = new ResizeObserver(() => fitTerm(tab, entry));
+  entry.resizeObserver.observe(host);
   if (!conn) { term.writeln('\x1b[1;31mConnection config not found.\x1b[0m'); return; }
 
   // Keystrokes → SSH (registered once; works across reconnects via same tab id)
-  term.onData(d => window.api.write({ id:String(tab.id), data:d }));
+  term.onData(d => {
+    // With no live session, Enter starts a manual reconnect and other keys do nothing.
+    if (entry.manualReconnect) {
+      if (d === '\r') { const go = entry.manualReconnect; entry.manualReconnect = null; go(); }
+      return;
+    }
+    window.api.write({ id:String(tab.id), data:d });
+  });
 
   // Paste text respecting bracketed paste mode (fixes YAML/indentation corruption)
   const pasteToTerminal = text => {
@@ -1298,13 +1558,12 @@ function initTerminal(tab) {
     }, true);
   }
 
-  const ro = makeResizeObserver(tab, term, fitAddon);
-  ro.observe(container);
-  terminals[tab.id].resizeObserver = ro;
-
   term.writeln(`\x1b[1;34mConnecting to ${conn.host}:${conn.port||22}...\x1b[0m`);
   doSshConnect(tab, term, conn)
-    .catch(err => { term.writeln(`\x1b[1;31mConnection failed: ${err}\x1b[0m`); conn.status='offline'; renderSidebar(''); });
+    .catch(err => {
+      term.writeln(`\x1b[1;31mConnection failed: ${err}\x1b[0m`); conn.status='offline'; renderSidebar('');
+      offerManualReconnect(tab, term, conn);
+    });
 }
 
 // ── SFTP ──────────────────────────────────────────────────────────────────────
@@ -1386,7 +1645,50 @@ function handleFileClick(name, type, currentPath) {
 }
 
 function navigateSftp(path) { const tab = tabs.find(t => t.id===activeTabId); if (tab) { tab.sftpPath=path; loadSftp(tab); } }
-async function downloadFile(p) { const tab = tabs.find(t => t.id===activeTabId); if (tab) await window.api.sftpGet({ id:String(tab.id), remotePath:p }); }
+async function downloadFile(p) {
+  const tab = tabs.find(t => t.id===activeTabId); if (!tab) return;
+  try {
+    const r = await window.api.sftpGet({ id:String(tab.id), remotePath:p });
+    if (r?.cancelled) return;
+    if (r?.denied) { offerSudoDownload(tab, r.name); return; }
+    showToast('✅ Saved to ' + r.filePath);
+  } catch(e) { showToast('❌ Download failed: ' + ipcErrorText(e)); }
+}
+
+// Electron wraps a rejected IPC call as "Error: Error invoking remote method 'x': <reason>".
+function ipcErrorText(e) {
+  return String(e).replace(/^Error: Error invoking remote method '[^']*': /, '').replace(/^Error: /, '');
+}
+
+// The server refused to let the login user read the file: offer to fetch it with sudo.
+let sudoDownloadTabId = null;
+function offerSudoDownload(tab, name) {
+  const conn = connections.find(c => c.id === tab.connId);
+  sudoDownloadTabId = tab.id;
+  document.getElementById('modal-container').innerHTML = `
+    <div class="modal-overlay">
+      <div class="modal modal-wide">
+        <h2>No permission to read <span class="icon-btn modal-x" data-action="close-modal">✕</span></h2>
+        <p class="modal-note">User <code>${escHtml(conn?.username || '?')}</code> is not allowed to read <code>${escHtml(name)}</code> on the server.</p>
+        <p class="modal-note">Download it with <code>sudo</code>? AOSSH will run <code>sudo cat</code> on the server${conn?.password ? ', using this connection’s saved password' : ' (this connection has no saved password, so passwordless sudo is required)'}.</p>
+        <div class="modal-actions">
+          <button class="btn" data-action="close-modal">Cancel</button>
+          <button class="btn primary" data-action="sudo-download">Download with sudo</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function doSudoDownload() {
+  const tabId = sudoDownloadTabId;
+  sudoDownloadTabId = null;
+  closeModal();
+  if (tabId == null) return;
+  try {
+    const r = await window.api.sftpGetSudo({ id:String(tabId) });
+    showToast('✅ Saved to ' + r.filePath);
+  } catch(e) { showToast('❌ sudo download failed: ' + ipcErrorText(e)); }
+}
 async function downloadDir(p) {
   const tab = tabs.find(t => t.id===activeTabId); if (!tab) return;
   showToast('⬇ Downloading folder...');
@@ -1406,11 +1708,141 @@ async function deleteFile(p, type) {
 }
 async function sftpUpload() {
   const tab = tabs.find(t => t.id===activeTabId); if (!tab) return;
-  const r = await window.api.sftpPut({ id:String(tab.id), remotePath:tab.sftpPath||'/' });
-  if (r?.cancelled) return;
-  if (r?.count > 1) showToast(`✅ Uploaded ${r.count} file(s)`);
-  loadSftp(tab);
+  const localPaths = await window.api.sftpPickFiles();
+  if (localPaths?.length) uploadLocalFiles(tab, localPaths);
 }
+
+// Upload local files into the tab's current remote folder (Upload button and
+// drag-and-drop both end up here). Files whose name already exists on the server
+// are never overwritten silently: the user chooses Overwrite / Skip / Cancel.
+let pendingUpload = null;
+const localBaseName = p => p.split(/[\\/]/).pop();
+
+async function uploadLocalFiles(tab, localPaths) {
+  const remotePath = tab.sftpPath || '/';
+  let existing;
+  try {
+    existing = await window.api.sftpList({ id:String(tab.id), remotePath });
+  } catch (e) { showToast('❌ Upload failed: ' + e); return; }
+  const byName = new Map(existing.map(f => [f.name, f.type]));
+
+  // A folder with the same name cannot be replaced by a file — never upload those.
+  const blocked   = localPaths.filter(p => byName.get(localBaseName(p)) === 'dir');
+  const conflicts = localPaths.filter(p => byName.get(localBaseName(p)) === 'file');
+  const fresh     = localPaths.filter(p => !byName.has(localBaseName(p)));
+  if (blocked.length) showToast(`⚠️ Skipped ${blocked.length}: a folder with that name exists`);
+  if (!conflicts.length) { if (fresh.length) doUpload(tab, remotePath, fresh, 0); return; }
+
+  pendingUpload = { tab, remotePath, fresh, conflicts };
+  const shown = conflicts.slice(0, 8).map(p => `<div class="upload-conflict-name">${escHtml(localBaseName(p))}</div>`).join('');
+  const more = conflicts.length > 8 ? `<div class="upload-conflict-name">…and ${conflicts.length - 8} more</div>` : '';
+  document.getElementById('modal-container').innerHTML = `
+    <div class="modal-overlay">
+      <div class="modal modal-wide">
+        <h2>Overwrite files? <span class="icon-btn modal-x" data-action="close-modal">✕</span></h2>
+        <p class="modal-note">${conflicts.length === 1 ? 'This file already exists' : `These ${conflicts.length} files already exist`} in <code>${escHtml(remotePath)}</code>:</p>
+        <div class="upload-conflict-list">${shown}${more}</div>
+        <div class="modal-actions">
+          <button class="btn" data-action="close-modal">Cancel</button>
+          ${fresh.length || conflicts.length > 1 ? `<button class="btn" data-action="upload-skip">Skip existing</button>` : ''}
+          <button class="btn danger" data-action="upload-overwrite">Overwrite</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function resolveUploadConflict(choice) {
+  const p = pendingUpload;
+  pendingUpload = null;
+  closeModal();
+  if (!p) return;
+  const paths = choice === 'overwrite' ? [...p.fresh, ...p.conflicts] : p.fresh;
+  const skipped = choice === 'overwrite' ? 0 : p.conflicts.length;
+  if (!paths.length) { showToast(`Skipped ${skipped} existing file(s) — nothing uploaded`); return; }
+  doUpload(p.tab, p.remotePath, paths, skipped);
+}
+
+// `sudoPassword` is set when the upload is being repeated as root (see offerSudo).
+async function doUpload(tab, remotePath, localPaths, skipped, sudoPassword) {
+  const viaSudo = sudoPassword !== undefined;
+  const args = { id:String(tab.id), remotePath, localPaths };
+  showToast(`⬆ Uploading ${localPaths.length} file(s)${viaSudo ? ' with sudo' : ''}...`);
+  try {
+    if (viaSudo) await window.api.sftpSudoUploadFiles({ ...args, password: sudoPassword });
+    else await window.api.sftpUploadFiles(args);
+    showToast(`✅ Uploaded ${localPaths.length} file(s)` + (viaSudo ? ' with sudo' : '') + (skipped ? `, skipped ${skipped} existing` : ''));
+  } catch (e) {
+    if (viaSudo) throw e;   // reported by runSudo
+    if (isPermissionError(e)) {
+      offerSudo(tab, `Upload to ${remotePath}`, pw => doUpload(tab, remotePath, localPaths, skipped, pw));
+      return;
+    }
+    showToast('❌ Upload failed: ' + e);
+  }
+  // Refresh only if the user is still looking at that folder.
+  if (activeTabId === tab.id && tab.type === 'sftp' && (tab.sftpPath || '/') === remotePath) loadSftp(tab);
+}
+
+// ── sudo fallback ─────────────────────────────────────────────────────────────
+// SFTP works as the login user. When the server refuses an upload or a file
+// read/save with "permission denied", offer to repeat it as root via sudo.
+const isPermissionError = e => /permission denied/i.test(String(e));
+let pendingSudo = null;
+
+// `run(password)` repeats the operation as root and reports its own success.
+// `onCancel` runs if the user declines (e.g. to give the editor its text back).
+function offerSudo(tab, what, run, onCancel, problem) {
+  const conn = connections.find(c => c.id === tab.connId);
+  // "Don't ask again" was ticked earlier in this tab: go straight to sudo.
+  if (tab.sudoRemembered && !problem) { runSudo(tab, what, run, onCancel, tab.sudoPassword, true); return; }
+  pendingSudo = { tab, what, run, onCancel };
+  const hasSaved = !!(tab.sudoPassword || conn?.password);
+  document.getElementById('modal-container').innerHTML = `
+    <div class="modal-overlay">
+      <div class="modal modal-wide">
+        <h2>Permission denied <span class="icon-btn modal-x" data-action="close-modal">✕</span></h2>
+        <p class="modal-note"><b>${escHtml(what)}</b> was refused by the server: <code>${escHtml(conn?.username || 'this user')}</code> has no access.
+          Retry as root with <code>sudo</code>?</p>
+        ${problem ? `<div class="modal-warn sudo-problem">${escHtml(problem)}</div>` : ''}
+        <div class="form-group"><input id="sudo-password" type="password" data-keydown="sudo-password"
+          placeholder="${hasSaved ? 'sudo password (empty = use the saved password)' : 'sudo password'}" /></div>
+        <label class="modal-check"><input type="checkbox" id="sudo-remember" /> Don't ask again in this tab</label>
+        <div class="modal-actions">
+          <button class="btn" data-action="close-modal">Cancel</button>
+          <button class="btn primary" data-action="sudo-confirm">Retry with sudo</button>
+        </div>
+      </div>
+    </div>`;
+  setTimeout(() => document.getElementById('sudo-password')?.focus(), 50);
+}
+
+function confirmSudo() {
+  const p = pendingSudo;
+  if (!p) return;
+  const conn = connections.find(c => c.id === p.tab.connId);
+  const typed = document.getElementById('sudo-password')?.value || '';
+  const remember = !!document.getElementById('sudo-remember')?.checked;
+  pendingSudo = null;   // cleared first so closeModal() does not treat this as a cancel
+  closeModal();
+  runSudo(p.tab, p.what, p.run, p.onCancel, typed || p.tab.sudoPassword || conn?.password || '', remember);
+}
+
+async function runSudo(tab, what, run, onCancel, password, remember) {
+  try {
+    await run(password);
+    tab.sudoPassword = password;   // kept in memory for this tab only
+    if (remember) tab.sudoRemembered = true;
+  } catch (e) {
+    if (String(e).includes('SUDO_AUTH')) {
+      tab.sudoRemembered = false;
+      offerSudo(tab, what, run, onCancel, 'sudo did not accept the password.');
+    } else {
+      showToast(`❌ ${what} failed: ${e}`);
+      if (onCancel) onCancel();
+    }
+  }
+}
+
 function sftpMkdir() {
   showInputModal('New Folder', 'Folder name', '', async name => {
     if (!name) return;
@@ -1431,12 +1863,7 @@ async function sftpHandleDrop(e, el) {
   if (!files.length) return;
   const localPaths = files.map(f => window.api.getPathForFile(f)).filter(Boolean);
   if (!localPaths.length) return;
-  showToast(`⬆ Uploading ${localPaths.length} file(s)...`);
-  try {
-    await window.api.sftpUploadFiles({ id:String(tab.id), remotePath:tab.sftpPath||'/', localPaths });
-    showToast(`✅ Uploaded ${localPaths.length} file(s)`);
-    loadSftp(tab);
-  } catch(e) { showToast('❌ Upload failed: ' + e); }
+  uploadLocalFiles(tab, localPaths);
 }
 
 function sftpFileCtxMenu(e, row) {
@@ -1473,13 +1900,20 @@ function sftpRenameFile(fp, currentName) {
   });
 }
 
-async function sftpEditFile(fp) {
+async function sftpEditFile(fp, sudoPassword) {
   const tab = tabs.find(t => t.id===activeTabId); if (!tab) return;
+  const viaSudo = sudoPassword !== undefined;
+  const args = { id:String(tab.id), remotePath:fp };
   showToast('📄 Loading file...');
   try {
-    const r = await window.api.sftpReadFile({ id:String(tab.id), remotePath:fp });
+    const r = viaSudo ? await window.api.sftpSudoReadFile({ ...args, password: sudoPassword })
+                      : await window.api.sftpReadFile(args);
     showFileEditModal(fp, r.content);
-  } catch(e) { showToast('❌ ' + e); }
+  } catch(e) {
+    if (viaSudo) throw e;   // reported by runSudo
+    if (isPermissionError(e)) { offerSudo(tab, `Open ${fp}`, pw => sftpEditFile(fp, pw)); return; }
+    showToast('❌ ' + e);
+  }
 }
 
 function showFileEditModal(fp, content) {
@@ -1499,16 +1933,32 @@ function showFileEditModal(fp, content) {
   setTimeout(() => document.getElementById('file-edit-content')?.focus(), 50);
 }
 
-async function sftpSaveEdit() {
+function sftpSaveEdit() {
   const fp      = window._editFilePath;
   const content = document.getElementById('file-edit-content')?.value;
   if (!fp || content === undefined) return;
   const tab = tabs.find(t => t.id===activeTabId); if (!tab) return;
   closeModal();
+  saveRemoteFile(tab, fp, content);
+}
+
+// Save editor text to the server. If the save fails or sudo is declined, the
+// editor is reopened with the text so nothing typed is lost.
+async function saveRemoteFile(tab, fp, content, sudoPassword) {
+  const viaSudo = sudoPassword !== undefined;
+  const args = { id:String(tab.id), remotePath:fp, content };
+  const reopen = () => showFileEditModal(fp, content);
   try {
-    await window.api.sftpWriteFile({ id:String(tab.id), remotePath:fp, content });
-    showToast('✅ File saved');
-  } catch(e) { showToast('❌ Save failed: ' + e); }
+    if (viaSudo) await window.api.sftpSudoWriteFile({ ...args, password: sudoPassword });
+    else await window.api.sftpWriteFile(args);
+    showToast('✅ File saved' + (viaSudo ? ' with sudo' : ''));
+    if (activeTabId === tab.id && tab.type === 'sftp') loadSftp(tab);
+  } catch(e) {
+    if (viaSudo) throw e;   // reported by runSudo, which reopens the editor
+    if (isPermissionError(e)) { offerSudo(tab, `Save ${fp}`, pw => saveRemoteFile(tab, fp, content, pw), reopen); return; }
+    showToast('❌ Save failed: ' + e);
+    reopen();
+  }
 }
 
 // ── Tab management ────────────────────────────────────────────────────────────
@@ -1534,7 +1984,14 @@ function setActiveTab(id) { activeTabId=id; renderTabs(); renderPane(); }
 function closeTab(e, id) {
   e.stopPropagation();
   window.api.disconnect({ id:String(id) }).catch(()=>{});
-  if (terminals[id]) { terminals[id].term.dispose(); delete terminals[id]; }
+  const entry = terminals[id];
+  if (entry) {
+    delete terminals[id];
+    if (entry.resizeObserver) entry.resizeObserver.disconnect();
+    releaseWebgl(entry);
+    entry.term.dispose();
+    entry.host.remove();
+  }
   tabs = tabs.filter(t => t.id!==id);
   if (activeTabId===id) activeTabId = tabs.length ? tabs[tabs.length-1].id : null;
   renderTabs(); renderPane();
@@ -1600,6 +2057,12 @@ function openModal(editId=null, prefillGroup=null, prefillSub=null) {
             </select>
           </div>
         </div>
+        <div class="form-group">
+          <label>Agent access <span style="color:#484f58;font-weight:400">(AI agents over MCP, see 🤖)</span></label>
+          <select id="m-agent">
+            ${Object.entries(AGENT_ACCESS_LABELS).map(([k, label]) => `<option value="${k}" ${k===agentAccessOf(c)?'selected':''}>${escHtml(label)}</option>`).join('')}
+          </select>
+        </div>
         <div class="form-group" id="m-newgroup-wrap" style="display:none">
           <label>New group name</label><input id="m-group-new" placeholder="Production" />
         </div>
@@ -1647,7 +2110,11 @@ function toggleAuth(v) {
   document.getElementById('m-key-group').style.display  = v==='key' ? '' : 'none';
 }
 
-function closeModal() { document.getElementById('modal-container').innerHTML = ''; }
+function closeModal() {
+  document.getElementById('modal-container').innerHTML = '';
+  // Closing the sudo question (Cancel, ✕ or a click outside) declines it.
+  if (pendingSudo) { const { onCancel } = pendingSudo; pendingSudo = null; if (onCancel) onCancel(); }
+}
 // Overlay helpers (called via delegation): only close if both mousedown and click
 // landed directly on the overlay element itself, preventing accidental close when
 // mouseup lands on the overlay after clicking a button that disappeared.
@@ -1681,6 +2148,7 @@ async function saveConn(editId) {
     password: document.getElementById('m-pass').value,
     privateKey: document.getElementById('m-key').value.trim()||null,
     group, subgroup: subgroup||null,
+    agentAccess: document.getElementById('m-agent').value,
     status: editId ? (connections.find(c=>c.id===editId)?.status||'offline') : 'offline',
   };
   if (editId) connections = connections.map(c=>c.id===editId?conn:c);

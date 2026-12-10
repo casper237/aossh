@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.4.0] - 2026-12-10
+### Added
+- Agent access (MCP): AOSSH can now act as a local MCP server, so Claude Code or any other MCP agent on the same computer can run commands and list, read and write files on your saved servers — without ever seeing their passwords or keys. It is off by default (🤖 in the title bar turns it on and gives ready-made configuration for Claude Code, Cursor, Codex, Gemini CLI and other MCP clients) and each connection has its own access level: off, read-only, ask before every command and file write, or full. Everything an agent does is listed in the same window. The server listens on 127.0.0.1 only and requires a token.
+- sudo for SFTP: when the server refuses an upload, or opening or saving a file in the editor, with "permission denied", AOSSH offers to retry as root with `sudo` (using the saved password or one you type; optional "don't ask again in this tab"). An existing file keeps its owner and permissions.
+- SFTP download through `sudo`: when the server refuses to let the login user read a file, AOSSH offers to fetch it with `sudo cat` over the same connection, using the connection's saved password (or passwordless sudo when none is saved).
+### Changed
+- Terminal now uses the GPU-accelerated WebGL renderer (xterm.js 6): crisp text with no ghosting or overlapping glyphs in fast-redrawing TUIs, including at 125% / 150% display scaling. Only the visible tab holds a WebGL context, so any number of tabs can be open.
+- GPU acceleration is on by default. It can be turned off in ⚙️ → GPU acceleration, with the `--disable-gpu` command-line flag or the `AOSSH_DISABLE_GPU=1` environment variable, and it is turned off automatically if the GPU process crashes — for virtual machines and Windows Server hosts that show a black window.
+- With GPU acceleration off the terminal keeps the WebGL renderer on the software driver instead of falling back to slow DOM rendering.
+- Each terminal keeps its own persistent view, so switching tabs no longer rebuilds it.
+- Auto-reconnect no longer retries forever: it tries after 10 s, 30 s and 60 s and then stops. Ending the session yourself (`exit`, logout, Ctrl+D) no longer triggers a reconnect at all. In both cases, and after a failed first connect or a cancelled reconnect, pressing Enter in the tab connects again.
+
+### Removed
+- The AI browser panel (built-in tabs for ChatGPT, Claude and others). Agent access replaces it: instead of a chat window next to the terminal, the agent works on the servers itself.
+
+### Fixed
+- SFTP upload no longer silently overwrites a file with the same name: both the Upload button and drag-and-drop now ask whether to overwrite, skip the existing files or cancel.
+- SFTP download now reports the result: where the file was saved, or why the download failed (errors used to be swallowed silently). A failed fast download is retried once sequentially, and the save / open dialogs are attached to the app window so they cannot open behind it.
+- The SFTP editor no longer loses your text when a save fails: it reopens with what you typed.
+- After an automatic reconnect the remote shell now gets the real terminal size instead of the default 80×24.
+- Closing a tab during the reconnect countdown now stops the reconnect.
+- Terminal scrollbar is thin and themed again after the xterm.js 6 upgrade, and the terminal no longer loses a column of width to it.
+
 ## [1.3.8] - 2026-07-04
 ### Fixed
 - Terminal rendering in rich full-screen TUIs (e.g. Claude Code, htop, mc): switched to the canvas renderer and added Unicode 11 character-width handling, fixing merged words, dropped spaces and misaligned box-drawing/emoji. Added Consolas to the font fallback for full Cyrillic coverage.

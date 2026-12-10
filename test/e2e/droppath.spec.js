@@ -8,7 +8,7 @@ const os = require('os');
 const fs = require('fs');
 
 test('getPathForFile resolves a picked file to its real absolute path', async () => {
-  const tmp = path.join(os.tmpdir(), 'aossh-drop-test.txt');
+  const tmp = path.join(require('./helpers').tmpRoot(), 'aossh-drop-test.txt');
   fs.writeFileSync(tmp, 'hi');
   const { app, win } = await launchApp();
   try {
