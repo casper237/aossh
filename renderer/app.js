@@ -1297,6 +1297,9 @@ function doSshConnect(tab, term, conn) {
   const id = String(tab.id);
   conn.status = 'connecting'; renderSidebar('');
   window.api.removeListeners(id);
+  // Listen before connecting: the server's first output (banner, prompt) can reach
+  // this window before the connect call itself reports success.
+  window.api.onData(id, d => term.write(d));
   return window.api.connect({ id, host:conn.host, port:conn.port||22, username:conn.username, password:conn.password, privateKey:conn.privateKey||null })
     .then(() => {
       conn.status = 'online'; renderSidebar('');
@@ -1304,7 +1307,6 @@ function doSshConnect(tab, term, conn) {
       if (entry) { entry.reconnectCancel = null; entry.manualReconnect = null; }
       // A new shell starts at the default PTY size; give it the real one.
       window.api.resize({ id, cols: term.cols, rows: term.rows });
-      window.api.onData(id, d => term.write(d));
       window.api.onClosed(id, info => {
         conn.status = 'offline'; renderSidebar('');
         if (info.clean) {

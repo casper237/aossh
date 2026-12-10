@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+### Fixed
+- The first lines a server prints right after connecting (banner, prompt) could occasionally be lost; the terminal now starts listening before the connection is made.
+
 ## [1.4.0] - 2026-12-10
 ### Added
 - Agent access (MCP): AOSSH can now act as a local MCP server, so Claude Code or any other MCP agent on the same computer can run commands and list, read and write files on your saved servers — without ever seeing their passwords or keys. It is off by default (🤖 in the title bar turns it on and gives ready-made configuration for Claude Code, Cursor, Codex, Gemini CLI and other MCP clients) and each connection has its own access level: off, read-only, ask before every command and file write, or full. Everything an agent does is listed in the same window. The server listens on 127.0.0.1 only and requires a token.
