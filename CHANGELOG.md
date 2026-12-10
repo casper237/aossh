@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.4.1] - 2026-12-10
 ### Fixed
 - The first lines a server prints right after connecting (banner, prompt) could occasionally be lost; the terminal now starts listening before the connection is made.
 
