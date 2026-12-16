@@ -5,7 +5,7 @@ const { deriveKey, gcmEncrypt, gcmDecrypt, isEncrypted, keyFingerprint, SCRYPT, 
 
 test('gcm round-trip preserves data (incl. unicode)', () => {
   const key = crypto.randomBytes(32);
-  const secret = 'p@ss—wörd—пароль';
+  const secret = 'p@ss-wörd-пароль';
   assert.strictEqual(gcmDecrypt(key, gcmEncrypt(key, secret)), secret);
 });
 

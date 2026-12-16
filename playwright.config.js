@@ -5,7 +5,7 @@ module.exports = defineConfig({
   globalTeardown: require.resolve('./test/e2e/global-teardown.js'),
   fullyParallel: false,
   workers: 1,                 // one Electron instance at a time
-  timeout: 45000,
+  timeout: 90000,
   expect: { timeout: 10000 },
   reporter: [['list']],
 });

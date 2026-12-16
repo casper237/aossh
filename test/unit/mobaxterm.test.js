@@ -13,7 +13,7 @@ const sample = [
   'SubRep=Production\\Databases',
   'ImgNum=41',
   'db2=#109#0%10.0.0.5%22%postgres%pgpw%',
-  'rdp1=#91#4%10.0.0.9%3389%',           // RDP (#91#) — must be skipped
+  'rdp1=#91#4%10.0.0.9%3389%',           // RDP (#91#) - must be skipped
 ].join('\r\n');
 
 test('parses SSH sessions with group and defaults', () => {

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Menu, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Client } = require('ssh2');
@@ -20,7 +20,7 @@ function writeSettings(s) {
   try { fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2)); return true; } catch { return false; }
 }
 
-// GPU acceleration is ON by default — the terminal's WebGL renderer needs it to
+// GPU acceleration is ON by default - the terminal's WebGL renderer needs it to
 // draw crisp, artifact-free text in fast-redrawing TUIs. Some virtual machines /
 // Windows Server hosts show a black screen with the GPU on, so there are three
 // ways to turn it off, two of which work even when the window cannot render:
@@ -59,7 +59,7 @@ const sessions = new Map();
 // ── Secret encryption at rest ───────────────────────────────────────────────────
 // Two schemes:
 //   enc:v1:  Windows DPAPI via Electron safeStorage (user-account bound; default).
-//   enc:v2:  master-password vault — scrypt-derived key + AES-256-GCM (opt-in).
+//   enc:v2:  master-password vault - scrypt-derived key + AES-256-GCM (opt-in).
 // When the vault is enabled and unlocked, secrets are written as v2; otherwise v1.
 let vaultEnabled = false;   // mirrors vault.json { enabled }
 let vaultKey = null;        // derived key Buffer, held only while unlocked
@@ -99,9 +99,22 @@ function saveKnownHosts(kh) { try { fs.writeFileSync(knownHostsFile(), JSON.stri
 // drawing, so background throttling is switched off with it.
 const hideWindow = process.env.AOSSH_HIDE_WINDOW === '1';
 
+// Where the window was left last time, if that place is still on a screen.
+function savedWindowBounds() {
+  const b = readSettings().windowBounds;
+  if (hideWindow || !b || ![b.x, b.y, b.width, b.height].every(Number.isFinite)) return null;
+  const visible = screen.getAllDisplays().some(d => {
+    const a = d.workArea;
+    return b.x < a.x + a.width - 100 && b.x + b.width > a.x + 100 && b.y >= a.y - 10 && b.y < a.y + a.height - 100;
+  });
+  return visible ? b : null;
+}
+
 function createWindow() {
+  const saved = savedWindowBounds();
   const win = new BrowserWindow({
     width: 1280, height: 800,
+    ...(saved ? { x: saved.x, y: saved.y, width: Math.max(900, saved.width), height: Math.max(600, saved.height) } : {}),
     minWidth: 900, minHeight: 600,
     frame: false,
     show: false,
@@ -117,12 +130,29 @@ function createWindow() {
     }
   });
   win.loadFile('renderer/index.html');
-  win.once('ready-to-show', () => { if (!hideWindow) win.show(); });
+  win.once('ready-to-show', () => {
+    if (hideWindow) return;
+    if (saved && saved.maximized) win.maximize();
+    win.show();
+  });
+  // F11 toggles full screen (the application menu that used to provide it is removed)
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown' || input.key !== 'F11' || input.control || input.alt || input.shift || input.meta) return;
+    e.preventDefault();
+    win.setFullScreen(!win.isFullScreen());
+  });
+  win.on('close', () => {
+    if (hideWindow) return;
+    writeSettings({ ...readSettings(), windowBounds: { ...win.getNormalBounds(), maximized: win.isMaximized() } });
+  });
 }
 
 app.whenReady().then(() => {
   const m = loadVaultMeta();
   vaultEnabled = !!(m && m.enabled);
+  // No application menu: its hidden accelerators (Ctrl+W closes the window, Ctrl+R
+  // reloads, Ctrl+- zooms the page) would take keys that belong to the terminal.
+  Menu.setApplicationMenu(null);
   createWindow();
   if (readSettings().agentEnabled) startAgentServer();
 });
@@ -157,7 +187,7 @@ function newSshClient({ host, port, username, password, privateKey }) {
   return { conn, connOpts, hostKey };
 }
 const hostKeyChangedText = hk =>
-  `Host key for ${hk.id} has CHANGED — possible man-in-the-middle attack. Connection refused. If this change is expected, remove the host from known_hosts.json and reconnect. Presented key: ${hk.fp}`;
+  `Host key for ${hk.id} has CHANGED: possible man-in-the-middle attack. Connection refused. If this change is expected, remove the host from known_hosts.json and reconnect. Presented key: ${hk.fp}`;
 
 // SSH Connect
 ipcMain.handle('ssh:connect', (event, { id, host, port, username, password, privateKey }) => {
@@ -175,7 +205,7 @@ ipcMain.handle('ssh:connect', (event, { id, host, port, username, password, priv
         stream.stderr.on('data', d => event.sender.send(`ssh:data:${id}`, d.toString()));
         // 'exit' with a status code means the remote shell ended by itself (`exit`,
         // logout, Ctrl+D). A dropped connection closes the stream without it, and a
-        // shell killed by a signal reports no code — both count as an unclean close.
+        // shell killed by a signal reports no code - both count as an unclean close.
         let exitedCleanly = false;
         stream.on('exit', code => { if (code !== null && code !== undefined) exitedCleanly = true; });
         stream.on('close', () => {
@@ -209,7 +239,7 @@ ipcMain.handle('ssh:disconnect', (_, { id }) => {
   sessions.delete(id);
 });
 
-// SFTP — shared subsystem per session
+// SFTP - shared subsystem per session
 function clearSftp(id) {
   const s = sessions.get(id);
   if (s) s.sftp = null;
@@ -279,6 +309,7 @@ ipcMain.handle('sftp:list', (_, { id, remotePath }) =>
         type: f.attrs.isDirectory() ? 'dir' : 'file',
         size: f.attrs.size,
         modified: new Date(f.attrs.mtime * 1000).toLocaleString(),
+        mtime: f.attrs.mtime,
       })).sort((a, b) => {
         if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
         return a.name.localeCompare(b.name);
@@ -588,7 +619,7 @@ ipcMain.handle('app:relaunch', () => { app.relaunch(); app.quit(); });
 const configPath = path.join(app.getPath('userData'), 'connections.json');
 
 ipcMain.handle('config:load', () => {
-  if (vaultEnabled && !vaultKey) return [];   // locked — renderer must unlock first
+  if (vaultEnabled && !vaultKey) return [];   // locked - renderer must unlock first
   try {
     const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     const arr = Array.isArray(raw) ? raw : [];
@@ -626,7 +657,7 @@ ipcMain.handle('config:export', async () => {
     cancelId: 0,
     title: 'Export Connections',
     message: 'The exported file will contain your passwords in readable form.',
-    detail: 'This is required so the file can be imported on another machine. Keep it somewhere safe and do not share it — anyone who opens it can read your saved passwords.',
+    detail: 'This is required so the file can be imported on another machine. Keep it somewhere safe and do not share it: anyone who opens it can read your saved passwords.',
   });
   if (warn.response !== 1) return { cancelled: true };
   const { filePath } = await dialog.showSaveDialog({
@@ -842,10 +873,10 @@ ipcMain.handle('vault:reset', () => {
 // Off by default. Passwords and keys never leave this process: the agent names a
 // connection and AOSSH opens its own SSH connection for it (separate from the
 // terminal tabs). Each connection carries `agentAccess`:
-//   off (default) — invisible to agents
-//   readonly      — list folders and read files only
-//   ask           — as readonly, plus commands and file writes the user approves one by one
-//   full          — commands and file writes without asking
+//   off (default) - invisible to agents
+//   readonly      - list folders and read files only
+//   ask           - as readonly, plus commands and file writes the user approves one by one
+//   full          - commands and file writes without asking
 const AGENT_IDLE_MS = 5 * 60 * 1000;      // an unused agent SSH connection is closed after this
 const AGENT_CONFIRM_MS = 120 * 1000;      // an unanswered approval counts as "no"
 const AGENT_OUTPUT_CAP = 256 * 1024;      // per stream of a command
@@ -853,7 +884,7 @@ const AGENT_READ_CAP = 1024 * 1024;
 const AGENT_ACCESS_NOTE = {
   readonly: 'read-only: sftp_list and sftp_read',
   ask: 'commands and file writes need the user\'s approval in AOSSH',
-  full: 'full access',
+  full: 'full access, including commands as root (sudo)',
 };
 
 const agent = { server: null, port: null, token: null, error: null };
@@ -954,8 +985,9 @@ function cappedOutput(cap) {
   };
 }
 
-// No TTY and no stdin: a command that waits for input sees end-of-file at once.
-function agentExec(e, command, timeoutMs) {
+// No TTY. `stdin` (used only to hand sudo its password) is written and closed at
+// once, so a command that waits for input sees end-of-file.
+function agentExec(e, command, timeoutMs, stdin) {
   return new Promise((resolve, reject) => {
     e.client.exec(command, (err, stream) => {
       if (err) return reject(`Could not start the command: ${err.message}`);
@@ -970,7 +1002,7 @@ function agentExec(e, command, timeoutMs) {
       stream.on('data', d => out.add(d));
       stream.stderr.on('data', d => errOut.add(d));
       stream.on('close', (code, signal) => finish({ code, signal }));
-      stream.end();
+      stream.end(stdin);
     });
   });
 }
@@ -1000,7 +1032,7 @@ function agentConfirm(c, title, detail) {
 // Gate for everything that changes the server (commands, file writes).
 async function agentAuthorize(c, title, detail) {
   if (c.agentAccess === 'full') return;
-  if (c.agentAccess !== 'ask')
+  if (c.agentAccess !== 'ask' && c.agentAccess !== 'full')
     throw `"${c.name}" is read-only for agents: only sftp_list and sftp_read are allowed. Only the user can change this, in AOSSH (Edit connection → Agent access).`;
   const answer = await agentConfirm(c, title, detail);
   if (answer === 'allow') return;
@@ -1049,27 +1081,44 @@ const agentTools = [
       if (!all.length) return 'No connections are open to agents. The user can open one in AOSSH: right-click a connection → Edit → Agent access.';
       const dup = n => all.filter(c => c.name === n).length > 1;
       return `${all.length} connection(s) open to agents:\n` + all.map(c =>
-        `- "${c.name}"${dup(c.name) ? ` [id ${c.id}]` : ''} — ${c.username}@${c.host}:${c.port || 22}` +
-        ` — group ${c.group || 'Default'}${c.subgroup ? '/' + c.subgroup : ''} — ${AGENT_ACCESS_NOTE[c.agentAccess]}`).join('\n');
+        `- "${c.name}"${dup(c.name) ? ` [id ${c.id}]` : ''}, ${c.username}@${c.host}:${c.port || 22}` +
+        `, group ${c.group || 'Default'}${c.subgroup ? '/' + c.subgroup : ''}, ${AGENT_ACCESS_NOTE[c.agentAccess]}`).join('\n');
     },
   },
   agentTool('run_command',
-    'Run a shell command on a server over SSH as the connection\'s login user and return its exit code, stdout and stderr. Non-interactive: no TTY and no stdin, so do not run commands that prompt (use non-interactive flags; sudo only works if it needs no password). Depending on the connection the user may have to approve each command in AOSSH.',
+    'Run a shell command on a server over SSH and return its exit code, stdout and stderr. It runs as the connection\'s login user, or as root with "sudo": true. Non-interactive: no TTY and no stdin, so do not run commands that prompt (use non-interactive flags). Never put "sudo" inside the command: it cannot ask for a password here; set "sudo": true instead and AOSSH supplies the password itself. Depending on the connection the user may have to approve each command in AOSSH.',
     {
-      command: { type: 'string', description: 'The command line, run by the login shell of the remote user.' },
+      command: { type: 'string', description: 'The command line, run by the login shell of the remote user (by sh when "sudo" is true). Do not prefix it with sudo.' },
+      sudo: { type: 'boolean', description: 'Run the whole command as root through sudo. Use only when root is really needed.' },
       timeout_seconds: { type: 'number', description: 'Give up after this many seconds (default 60, maximum 600).' },
     },
     ['command'],
-    args => String(args.command ?? ''),
+    args => (args.sudo === true ? 'sudo: ' : '') + String(args.command ?? ''),
     async (c, args) => {
       const command = argText(args, 'command');
       const timeout = Math.min(600, Math.max(1, Number(args.timeout_seconds) || 60));
-      await agentAuthorize(c, 'Run a command', command);
-      const r = await agentUse(c, e => agentExec(e, command, timeout * 1000));
+      const asRoot = args.sudo === true;
+      await agentAuthorize(c, asRoot ? 'Run a command as root (sudo)' : 'Run a command', command);
+      // As root: sudo reads the connection's saved password from stdin (-S) with an
+      // empty prompt. The command's own stdin is /dev/null, so when sudo needs no
+      // password (NOPASSWD, cached) the unused password line cannot be read back.
+      const r = await agentUse(c, e => asRoot
+        ? agentExec(e, `LC_ALL=C sudo -S -p '' -- sh -c ${shQuote('exec </dev/null\n' + command)}`, timeout * 1000, (c.password || '') + '\n')
+        : agentExec(e, command, timeout * 1000));
+      if (asRoot && r.code === 1 && /try again|incorrect password|no password was provided|a password is required/i.test(r.stderr))
+        throw c.password
+          ? 'sudo did not accept the password saved for this connection. Tell the user; the command was not run.'
+          : 'sudo needs a password, but this connection has none saved in AOSSH (it uses a key). Tell the user; the command was not run.';
+      if (asRoot && r.code === 1 && /is not in the sudoers file|not allowed to (run|execute)/i.test(r.stderr))
+        throw `The login user may not use sudo on this server: ${r.stderr.trim()}`;
       const head = r.timedOut ? `timed out after ${timeout} s (the command may still be running on the server)`
         : r.signal ? `terminated by signal ${r.signal}` : `exit code: ${r.code ?? 'unknown'}`;
+      // An agent that wrote `sudo …` into the command itself gets told how to do it.
+      const hint = !asRoot && /sudo: .*(a password is required|a terminal is required|no tty present)/i.test(r.stderr)
+        ? '\n\nHint: sudo cannot ask for a password inside a command. Remove "sudo" from the command and call run_command again with the argument "sudo": true. AOSSH then supplies the password itself and the whole command runs as root.'
+        : '';
       return head + (r.stdout ? `\nstdout:\n${r.stdout}` : '') + (r.stderr ? `\nstderr:\n${r.stderr}` : '')
-        + (!r.stdout && !r.stderr ? '\n(no output)' : '');
+        + (!r.stdout && !r.stderr ? '\n(no output)' : '') + hint;
     }),
   agentTool('sftp_list',
     'List a directory on a server: type (d = directory, l = link, - = file), size in bytes, modification time (UTC) and name of each entry.',
@@ -1103,7 +1152,7 @@ const agentTools = [
       return agentUse(c, async e => {
         const sftp = await agentSftp(e);
         const st = await new Promise((resolve, reject) => sftp.stat(file, (err, s) => err ? reject(`${file}: ${err.message}`) : resolve(s)));
-        if (st.isDirectory()) throw `${file} is a directory — use sftp_list.`;
+        if (st.isDirectory()) throw `${file} is a directory, use sftp_list.`;
         if (!st.size) return '';
         const buf = await new Promise((resolve, reject) => {
           const chunks = [];
@@ -1159,7 +1208,7 @@ async function startAgentServer() {
     serverInfo: { name: 'aossh', version: app.getVersion() },
     instructions: 'AOSSH is the user\'s SSH client. These tools act on the SSH servers the user saved in it and opened to agents. ' +
       'Call list_connections first and refer to a connection by its name. Commands run non-interactively (no TTY, no stdin) as the login user. ' +
-      'On some connections every command and file write must be approved by the user in the AOSSH window; a declined or unanswered request comes back as an error — ask the user before retrying it.',
+      'On some connections every command and file write must be approved by the user in the AOSSH window; a declined or unanswered request comes back as an error: ask the user before retrying it.',
     tools: agentTools,
     getToken: () => agent.token,
   });
@@ -1171,7 +1220,7 @@ async function startAgentServer() {
     s.agentPort = agent.port;
   } catch (e) {
     agent.port = null;
-    agent.error = e.code === 'EADDRINUSE' ? `Port ${s.agentPort} is already in use — is another AOSSH running?` : String(e.message || e);
+    agent.error = e.code === 'EADDRINUSE' ? `Port ${s.agentPort} is already in use. Is another AOSSH running?` : String(e.message || e);
   }
   writeSettings(s);
 }

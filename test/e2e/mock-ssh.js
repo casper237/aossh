@@ -101,6 +101,9 @@ function startMockSsh() {
     const SUDO_SH = "LC_ALL=C sudo -S -p '' -- sh -c ";
     const runAsRoot = (command) => {
       const inner = command.slice(SUDO_SH.length).replace(/'\\''/g, '\u0000').slice(1, -1).replace(/\u0000/g, "'");
+      // An agent's command run as root: stdin detached, then the command itself.
+      const agent = inner.match(/^exec <\/dev\/null\necho (.*)$/s);
+      if (agent) return Buffer.from('as root: ' + agent[1] + '\n');
       const copy = inner.match(/^cat '([^']+)' > '([^']+)'$/);
       if (copy) {
         if (!stats.tmpFiles.has(copy[1])) return null;
@@ -150,6 +153,10 @@ function startMockSsh() {
               // Plain commands, as an agent runs them through the app's MCP server.
               if (info.command.startsWith('echo ')) {
                 stream.write(info.command.slice(5) + '\n'); stream.exit(0);
+                return stream.end();
+              }
+              if (info.command.startsWith('sudo -n ')) {   // sudo typed into the command: no password available
+                stream.stderr.write('sudo: a password is required\n'); stream.exit(1);
                 return stream.end();
               }
               if (info.command === 'fail') {

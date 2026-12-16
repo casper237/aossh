@@ -1,17 +1,48 @@
 # Changelog
 
+## [1.4.2] - 2026-12-16
+### Added
+- Agent access: an agent can now run a command as root. It sets `sudo` on the command and AOSSH supplies the connection's saved password itself, so the agent never sees it. Root commands follow the connection's access: an Ask connection shows each one for approval, a Full connection runs them without asking, a read-only connection refuses them.
+- Command palette (Ctrl+Shift+P, or the magnifier button): type a few letters of a server name, host or group and press Enter to connect, Ctrl+Enter to open its files; the same list runs actions such as New connection or Terminal settings.
+- Terminal settings (Tools → Terminal): font, size, colours (AOSSH Dark, Dracula, Solarized Dark, Light), scrollback length and cursor blinking. Changes apply at once to every open terminal.
+- Find in the terminal output: Ctrl+Shift+F or the Find button; matches are highlighted and counted, Enter and Shift+Enter move between them.
+- SFTP: click the Name, Size or Modified heading to sort the list, click again to reverse it. Folders stay on top and the order is remembered.
+- The welcome screen has New connection and Quick connect buttons and a list of keyboard shortcuts.
+
+### Changed
+- Escape closes the open window or menu, and Enter in the connection form saves it.
+- Keyboard shortcuts: Ctrl+Tab / Ctrl+Shift+Tab switch tabs, Ctrl+Shift+W closes the tab, Ctrl+Shift+N opens a new connection, Ctrl+= / Ctrl+- / Ctrl+0 change the terminal font size (remembered).
+- The whole interface can be used from the keyboard: a visible focus outline, connections and groups reachable with Tab and opened with Enter, windows take the focus and keep Tab inside.
+- Closing a tab or pressing Disconnect asks first while the session is live.
+- A connection open to agents shows its level in the list - `AI read`, `AI ask` or `AI full` - instead of one robot mark for all three.
+- Easier to read: dim grey labels are brighter (contrast raised from about 2:1 to 4.6:1) and the smallest text is larger; a connection that is not connected is a hollow dot, not only a different colour.
+- Window buttons are full-height and reach the corner, so the top-right corner of a maximized window closes it. The window remembers its size and position.
+- The hidden application menu is gone: its shortcuts (Ctrl+W closed the window, Ctrl+R reloaded it, Ctrl+- zoomed the page) could take keys meant for the terminal. F11 still toggles full screen.
+- New icons: one set of line icons replaces the emoji, so the interface looks the same on every Windows version. All colours are now named in one place in the stylesheet, which is the groundwork for themes.
+- Drop-down lists have their own arrow with room kept for it, so long text no longer runs under it. The agent access list shows short names (Off, Read-only, Ask me, Full) with the explanation underneath.
+- The terminal has a status bar with the server address and the terminal size; it lines up with the bar under the connection list.
+- New application icon (window, taskbar, installer) matching the logo inside the app: a white bolt on blue.
+- Messages in the corner stack above each other instead of overlapping; errors stay for 8 seconds and any message closes on click.
+
+### Fixed
+- The welcome screen was cut off at the default window size and could not be scrolled.
+- The connection list forgot the search filter whenever a connection changed its status.
+- A black strip could show at the bottom of the terminal.
+- A failed delete in SFTP was not reported.
+- An empty Name or Host is now pointed out in the form itself instead of a system dialog; the empty password field no longer looks filled in.
+
 ## [1.4.1] - 2026-12-10
 ### Fixed
 - The first lines a server prints right after connecting (banner, prompt) could occasionally be lost; the terminal now starts listening before the connection is made.
 
 ## [1.4.0] - 2026-12-10
 ### Added
-- Agent access (MCP): AOSSH can now act as a local MCP server, so Claude Code or any other MCP agent on the same computer can run commands and list, read and write files on your saved servers — without ever seeing their passwords or keys. It is off by default (🤖 in the title bar turns it on and gives ready-made configuration for Claude Code, Cursor, Codex, Gemini CLI and other MCP clients) and each connection has its own access level: off, read-only, ask before every command and file write, or full. Everything an agent does is listed in the same window. The server listens on 127.0.0.1 only and requires a token.
+- Agent access (MCP): AOSSH can now act as a local MCP server, so Claude Code or any other MCP agent on the same computer can run commands and list, read and write files on your saved servers - without ever seeing their passwords or keys. It is off by default (🤖 in the title bar turns it on and gives ready-made configuration for Claude Code, Cursor, Codex, Gemini CLI and other MCP clients) and each connection has its own access level: off, read-only, ask before every command and file write, or full. Everything an agent does is listed in the same window. The server listens on 127.0.0.1 only and requires a token.
 - sudo for SFTP: when the server refuses an upload, or opening or saving a file in the editor, with "permission denied", AOSSH offers to retry as root with `sudo` (using the saved password or one you type; optional "don't ask again in this tab"). An existing file keeps its owner and permissions.
 - SFTP download through `sudo`: when the server refuses to let the login user read a file, AOSSH offers to fetch it with `sudo cat` over the same connection, using the connection's saved password (or passwordless sudo when none is saved).
 ### Changed
 - Terminal now uses the GPU-accelerated WebGL renderer (xterm.js 6): crisp text with no ghosting or overlapping glyphs in fast-redrawing TUIs, including at 125% / 150% display scaling. Only the visible tab holds a WebGL context, so any number of tabs can be open.
-- GPU acceleration is on by default. It can be turned off in ⚙️ → GPU acceleration, with the `--disable-gpu` command-line flag or the `AOSSH_DISABLE_GPU=1` environment variable, and it is turned off automatically if the GPU process crashes — for virtual machines and Windows Server hosts that show a black window.
+- GPU acceleration is on by default. It can be turned off in ⚙️ → GPU acceleration, with the `--disable-gpu` command-line flag or the `AOSSH_DISABLE_GPU=1` environment variable, and it is turned off automatically if the GPU process crashes - for virtual machines and Windows Server hosts that show a black window.
 - With GPU acceleration off the terminal keeps the WebGL renderer on the software driver instead of falling back to slow DOM rendering.
 - Each terminal keeps its own persistent view, so switching tabs no longer rebuilds it.
 - Auto-reconnect no longer retries forever: it tries after 10 s, 30 s and 60 s and then stops. Ending the session yourself (`exit`, logout, Ctrl+D) no longer triggers a reconnect at all. In both cases, and after a failed first connect or a cancelled reconnect, pressing Enter in the tab connects again.
@@ -39,7 +70,7 @@
 ## [1.3.6] - 2026-07-04
 ### Security
 - SSH host key verification (trust-on-first-use): the server's key is pinned on first connect, and connections are refused if a known host later presents a different key (man-in-the-middle protection)
-- Saved passwords are now encrypted at rest via Windows DPAPI — no longer stored in plaintext
+- Saved passwords are now encrypted at rest via Windows DPAPI - no longer stored in plaintext
 - Optional master password: encrypts saved passwords with a scrypt-derived key (AES-256-GCM), required at startup and stored nowhere
 - Fixed a script-injection flaw where a crafted file name on a server could run code inside the app
 - Hardened recursive SFTP folder download against path traversal
@@ -71,7 +102,7 @@
 - Remember expanded/collapsed state of groups and subgroups between sessions
 
 ### Fixed
-- SFTP upload failure (SSH_FX_FAILURE): smart concurrency fallback — tries max speed (64 concurrent) first, retries at lower concurrency on server error
+- SFTP upload failure (SSH_FX_FAILURE): smart concurrency fallback - tries max speed (64 concurrent) first, retries at lower concurrency on server error
 - SFTP folder delete from context menu now works (recursive rm)
 
 ## [1.3.2] - 2026-03-07
@@ -134,7 +165,7 @@
 - Right-click context menu on connections (Connect / Edit / Move / Delete)
 - Right-click context menu on groups (Add subgroup / Rename / Delete)
 - Move connection to another group/subgroup via submenu
-- Clipboard paste in terminal — Ctrl+V and right-click
+- Clipboard paste in terminal - Ctrl+V and right-click
 - Welcome screen with usage manual
 - Custom confirm/input modals (no system dialogs)
 - App icon (blue background + orange lightning bolt)

@@ -4,28 +4,30 @@ A SSH & SFTP client built with Electron. Tested on Windows.
 
 ## Features
 
-- **SSH Terminal** — interactive shell (xterm.js) with auto-reconnect on connection drop
-- **SFTP File Manager** — browse, upload, download, edit, rename and delete files; drag & drop upload
-- **Connection Manager** — organize servers with groups and subgroups; import from MobaXterm
-- **Agent access (MCP)** — let Claude Code or another MCP agent run commands and work with files on the servers you choose, without ever seeing their passwords
-- **Context Menu** — connect, edit, move, delete via right-click
-- **Clipboard Support** — Ctrl+V and right-click paste in terminal
-- **Multi-tab** — connect to multiple servers at once
-- **Export / Import** — back up and restore connections, optionally passphrase-encrypted
+- **SSH Terminal**: interactive shell (xterm.js) with auto-reconnect on connection drop
+- **SFTP File Manager**: browse, sort, upload, download, edit, rename and delete files; drag & drop upload
+- **Connection Manager**: organize servers with groups and subgroups; import from MobaXterm
+- **Agent access (MCP)**: let Claude Code or another MCP agent run commands and work with files on the servers you choose, without ever seeing their passwords
+- **Context Menu**: connect, edit, move, delete via right-click
+- **Command palette**: Ctrl+Shift+P finds a server or an action by a few letters
+- **Terminal settings**: font, size, colour themes, scrollback; search in the output with Ctrl+Shift+F
+- **Clipboard Support**: Ctrl+V and right-click paste in terminal
+- **Multi-tab**: connect to multiple servers at once
+- **Export / Import**: back up and restore connections, optionally passphrase-encrypted
 
 ## Security
 
-- **Host key verification** — the server's key is pinned on first connect; connections are refused if a known host later presents a different key (man-in-the-middle protection)
-- **Encrypted credential storage** — saved passwords are encrypted at rest via Windows DPAPI, never stored in plaintext
-- **Optional master password** — encrypt saved passwords with a passphrase (scrypt + AES-256-GCM), required at startup and stored nowhere. Enable it in **⚙️ → Security → Master password**
-- **Encrypted export** — connection exports can be protected with a passphrase for safe transfer between machines
+- **Host key verification**: the server's key is pinned on first connect; connections are refused if a known host later presents a different key (man-in-the-middle protection)
+- **Encrypted credential storage**: saved passwords are encrypted at rest via Windows DPAPI, never stored in plaintext
+- **Optional master password**: encrypt saved passwords with a passphrase (scrypt + AES-256-GCM), required at startup and stored nowhere. Enable it in **⚙️ → Security → Master password**
+- **Encrypted export**: connection exports can be protected with a passphrase for safe transfer between machines
 
 ## Agent access (MCP)
 
 AOSSH can act as a local [MCP](https://modelcontextprotocol.io) server, so an AI agent on the same computer can use your saved servers.
 
 1. Click **🤖** in the title bar and tick **Allow agents to connect**.
-2. Under **Connect an agent** pick yours — Claude Code, Cursor, Codex, Gemini CLI or another MCP client — and press **Copy**: you get a ready command or the entry for the agent's configuration file, with a note on where it goes.
+2. Under **Connect an agent** pick yours - Claude Code, Cursor, Codex, Gemini CLI or another MCP client - and press **Copy**: you get a ready command or the entry for the agent's configuration file, with a note on where it goes.
 3. Open a connection to agents: right-click → **Edit** → **Agent access**.
 
 | Access | The agent can |
@@ -33,7 +35,9 @@ AOSSH can act as a local [MCP](https://modelcontextprotocol.io) server, so an AI
 | Off (default) | not see the connection at all |
 | Read-only | list folders and read text files |
 | Ask me | the same, plus commands and file writes that you approve one by one in AOSSH |
-| Full | run commands and write files without asking |
+| Full | run commands (also as root) and write files without asking |
+
+An agent can also ask to run a command as root (`sudo`). AOSSH then supplies the connection's saved password itself - the agent never sees it - and a root command follows the same rule as any other: asked on an Ask connection, run straight away on a Full one, refused on a read-only one. **Full therefore gives an agent root on that server without asking you**: pick Ask where that is too much.
 
 Tools offered to the agent: `list_connections`, `run_command`, `sftp_list`, `sftp_read`, `sftp_write`.
 
@@ -77,6 +81,14 @@ Installer will be created in the `dist/` folder.
 | Right click on group | Add subgroup / Rename / Delete |
 | Ctrl+V in terminal | Paste from clipboard |
 | Right click in terminal | Paste from clipboard |
+| Ctrl+Shift+P | Command palette: find a server (Enter connects, Ctrl+Enter opens SFTP) or an action |
+| Ctrl+Shift+F | Find in the terminal output |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+Shift+W | Disconnect and close the tab |
+| Ctrl+Shift+N | New connection |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Terminal font size |
+| F11 | Full screen |
+| Click a column heading in SFTP | Sort the file list |
 
 ## License
 

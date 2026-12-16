@@ -2,8 +2,8 @@ const { test, expect } = require('@playwright/test');
 const { launchApp } = require('./helpers');
 const { startMockSsh } = require('./mock-ssh');
 
-// Agent access: the app's local MCP server, driven here the way an agent would —
-// plain HTTP requests with the bearer token — against the in-process mock SSH server.
+// Agent access: the app's local MCP server, driven here the way an agent would -
+// plain HTTP requests with the bearer token - against the in-process mock SSH server.
 async function addConnection(win, port, name, access) {
   await win.click('[data-action="open-modal-new"]');
   await win.fill('#m-name', name);
@@ -89,7 +89,7 @@ test('an agent only reaches connections opened to it, and needs the token', asyn
   try {
     await addConnection(win, mock.port, 'Closed');            // default: off
     await addConnection(win, mock.port, 'Open', 'full');
-    await expect(win.locator('.conn-item', { hasText: 'Open' }).locator('.conn-agent')).toBeVisible();
+    await expect(win.locator('.conn-item', { hasText: 'Open' }).locator('.conn-agent')).toHaveText('AI full');
     await expect(win.locator('.conn-item', { hasText: 'Closed' }).locator('.conn-agent')).toHaveCount(0);
     const st = await enableAgents(win);
     await expect(win.locator('#agent-btn')).toHaveClass(/active/);
@@ -180,6 +180,50 @@ test('"ask" access: each command waits for the user, who can deny or allow it', 
     expect((await third).isError).toBe(true);
     await expect(win.locator('#m-name')).toHaveValue('half typed');
     expect(mock.stats.tmpFiles.size).toBe(0);
+  } finally { await app.close(); mock.close(); }
+});
+
+test('sudo: a root command follows the connection access and never shows the password', async () => {
+  const mock = await startMockSsh();
+  const { app, win } = await launchApp();
+  try {
+    await addConnection(win, mock.port, 'Open', 'full');
+    await addConnection(win, mock.port, 'Careful', 'ask');
+    await addConnection(win, mock.port, 'Look', 'readonly');
+    const st = await enableAgents(win);
+
+    // With ask access a root command waits for the user.
+    const denied = call(st, 'run_command', { connection: 'Careful', command: 'echo reboot', sudo: true });
+    await expect(win.locator('.agent-confirm')).toContainText('Run a command as root (sudo)');
+    await expect(win.locator('.agent-detail')).toHaveText('echo reboot');
+    expect(mock.stats.execs).toEqual([]);
+    await win.click('[data-action="agent-deny"]');
+    expect(await denied).toMatchObject({ isError: true, text: expect.stringContaining('declined') });
+    expect(mock.stats.execs).toEqual([]);
+
+    // With full access it runs straight away.
+    const res = await call(st, 'run_command', { connection: 'Open', command: "echo it's root", sudo: true });
+    await expect(win.locator('.agent-overlay')).toHaveCount(0);
+    expect(res).toEqual({ text: "exit code: 0\nstdout:\nas root: it's root\n", isError: false });
+    expect(res.text).not.toContain('testpass');
+    // sudo got the saved password on stdin; the command itself was detached from it.
+    expect(mock.stats.execs).toEqual(["LC_ALL=C sudo -S -p '' -- sh -c 'exec </dev/null\necho it'\\''s root'"]);
+
+    // The same command without the flag runs as the login user, with no question.
+    expect(await call(st, 'run_command', { connection: 'Open', command: 'echo plain' })).toEqual({ text: 'exit code: 0\nstdout:\nplain\n', isError: false });
+    await expect(win.locator('.agent-overlay')).toHaveCount(0);
+
+    // sudo written into the command itself cannot work; the agent is told what to do instead.
+    const typed = await call(st, 'run_command', { connection: 'Open', command: 'sudo -n true' });
+    expect(typed.text).toContain('sudo: a password is required');
+    expect(typed.text).toContain('call run_command again with the argument "sudo": true');
+
+    const ro = await call(st, 'run_command', { connection: 'Look', command: 'echo hi', sudo: true });
+    expect(ro).toMatchObject({ isError: true, text: expect.stringContaining('read-only for agents') });
+    await expect(win.locator('.agent-overlay')).toHaveCount(0);
+
+    await win.click('#agent-btn');
+    await expect(win.locator('#agent-log')).toContainText("sudo: echo it's root");
   } finally { await app.close(); mock.close(); }
 });
 
