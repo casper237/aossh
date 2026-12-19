@@ -1,6 +1,18 @@
 # AOSSH
 
-A SSH & SFTP client built with Electron. Tested on Windows.
+**AOSSH** stands for **All-in-One SSH**: an SSH terminal, an SFTP file manager and agent access in one window. Built with Electron, tested on Windows.
+
+![AOSSH: an SSH session with the connection list on the left](docs/screenshots/terminal.png)
+
+## Screenshots
+
+| New connection | SFTP file manager |
+|---|---|
+| ![New connection form](docs/screenshots/new-connection.png) | ![SFTP file manager](docs/screenshots/sftp.png) |
+| **Command palette** | **Terminal settings** |
+| ![Command palette](docs/screenshots/command-palette.png) | ![Terminal settings](docs/screenshots/terminal-settings.png) |
+
+The screenshots use demo servers and made-up data; `npm run screenshots` retakes them.
 
 ## Features
 
@@ -29,6 +41,8 @@ AOSSH can act as a local [MCP](https://modelcontextprotocol.io) server, so an AI
 1. Click **🤖** in the title bar and tick **Allow agents to connect**.
 2. Under **Connect an agent** pick yours - Claude Code, Cursor, Codex, Gemini CLI or another MCP client - and press **Copy**: you get a ready command or the entry for the agent's configuration file, with a note on where it goes.
 3. Open a connection to agents: right-click → **Edit** → **Agent access**.
+
+![Agent access settings](docs/screenshots/agent-access.png)
 
 | Access | The agent can |
 |---|---|

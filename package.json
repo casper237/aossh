@@ -1,13 +1,14 @@
 {
   "name": "aossh",
   "version": "1.4.2",
-  "description": "AOS SSH & SFTP Client",
+  "description": "AOSSH: All-in-One SSH & SFTP Client",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "build": "electron-builder --win --x64",
     "test": "node --test \"test/unit/**/*.test.js\"",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "screenshots": "node scripts/screenshots/take.js"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
@@ -29,6 +30,8 @@
     "files": [
       "**/*",
       "!test/**",
+      "!scripts/**",
+      "!docs/**",
       "!.e2e-tmp/**",
       "!playwright.config.js",
       "!test-results/**",
